@@ -838,5 +838,35 @@
   "nodes": 5,
   "concurrency": "2n",
   "extra": "--commit-at-end off"
+ },
+ {
+  "id": "users-ser-kill-60s",
+  "workload": "users",
+  "isolation": "serializable",
+  "nemesis": "kill",
+  "time_limit": 60,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "users-ser-kill-600s",
+  "workload": "users",
+  "isolation": "serializable",
+  "nemesis": "kill",
+  "time_limit": 600,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "ids-ser-standalone",
+  "workload": "ids",
+  "isolation": "serializable",
+  "nemesis": "none",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "10",
+  "extra": "--standalone --nodes n1"
  }
 ]

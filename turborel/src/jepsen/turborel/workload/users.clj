@@ -74,10 +74,12 @@
   [test op]
   (let [n (swap! next-user inc)
         u (user-name n)
-        op (assoc op :value {:user u, :n n})]
+        op (assoc op :value {:user u, :n n})
+        connected (volatile! false)]
     (try
       (with-conn test (sql/group-url test)
         (fn [c]
+          (vreset! connected true)
           (let [r (sql/role c)]
             (when-not (= "PRIMARY" (:role r))
               (throw (ex-info "not the primary" {:role r})))
@@ -92,6 +94,7 @@
         (let [made? (contains? @created n)]
           (assoc op
                  :type  (cond made?          :info   ; the user is made; the grant is in doubt
+                              (not @connected) :fail ; nothing was sent
                               (definite? t)  :fail
                               :else          :info)
                  :error (sql/error-of (if made? :grant :create) t)))))))
