@@ -1,30 +1,26 @@
-# Jepsen tests for Turborel
+# Turborel's Jepsen tests
 
-This directory is a [Jepsen](https://jepsen.io) test suite for
-[Turborel](https://github.com/turborel/turborel), a relational database
-system, run as a replica group of three to nine nodes. It checks what
-Turborel's manual says a client of the group may rely on, under network
+This is Turborel's [Jepsen](https://jepsen.io) test suite. It tests
+[Turborel](https://github.com/turborel/turborel)'s transactions and
+replication, on a replica group of three to nine nodes, under network
 partitions, process crashes and pauses, and the other faults below.
 
 ## What is tested
 
-Turborel keeps a database on a group of replicas by Viewstamped Replication
-(doc/operator/09-replication.md in Turborel). One node, the primary, takes
-changes; a change commits once a majority holds it durably; the backups
-serve reads of what they hold, which may be behind. The suite takes these
-claims from Turborel's manual and RULES.md (D57, D194, D441):
+Turborel keeps a database on a group of replicas by Viewstamped
+Replication. One node, the primary, takes changes; the backups serve reads
+of what they hold (see doc/operator/09-replication.md). The suite verifies
+these guarantees:
 
-- A SERIALIZABLE transaction "reads and writes as if no other transaction
-  ran at the same time" (doc/user/06-transactions.md).
-- Reads on the primary confirm its view (RULES.md D57), so a primary that has
-  been replaced does not serve stale reads: transactions on the primary
-  should be strict serializable.
-- A commit returns once a majority holds it durably, and no committed
-  transaction is lost when a node is killed, the primary among them.
-- Backups serve stale reads by design. Every workload's transaction first
-  asks the node it reached for its role (`INFORMATION_SCHEMA.REPLICAS`, its
-  own row) and is refused unless the node says it is the primary, so a
-  backup's stale reads are not counted against the primary's guarantees.
+- SERIALIZABLE transactions on the primary are strict serializable: the
+  primary confirms its view before it reads, so a replaced primary serves no
+  stale reads (see RULES.md D57).
+- A commit returns once a majority holds it durably; no committed
+  transaction is lost when any node, the primary included, is killed.
+- Backups serve reads of what they hold, which may be behind. The suite runs
+  transactions on the primary only: each transaction first asks its node for
+  its role (`INFORMATION_SCHEMA.REPLICAS`, its own row) and is refused unless
+  the node is the primary.
 
 ### Workloads
 

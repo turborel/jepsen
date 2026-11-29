@@ -284,7 +284,7 @@
 
 (defn removed-refuses?
   "Does a removed node refuse statements within 30 s, as a removed member
-  serves nothing (doc/operator/09-replication.md)? Returns :refused, :serving
+  serves nothing (see doc/operator/09-replication.md)? Returns :refused, :serving
   or :unreachable."
   [test node]
   (loop [i 0]

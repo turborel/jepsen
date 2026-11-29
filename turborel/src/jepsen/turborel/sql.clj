@@ -6,9 +6,9 @@
   Every workload's transaction runs here, at SERIALIZABLE, autocommit off. Its
   first statement asks the node it reached for its own role in the replica
   group (INFORMATION_SCHEMA.REPLICAS, IS_SELF = 'YES'), and a node that is not
-  PRIMARY is refused before anything else runs: a backup serves stale reads by
-  design (doc/operator/09-replication.md), so a read there says nothing about
-  the primary's guarantees. The replica-reads workload reads backups on
+  PRIMARY is refused before anything else runs: a backup serves reads of what
+  it holds, which may be behind (see doc/operator/09-replication.md), and the
+  workloads verify the primary's guarantees. The replica-reads workload reads backups on
   purpose, by `node-connect!` and `run-on-backup!`."
   (:require [clojure.string :as str]
             [clojure.tools.logging :refer [info warn]]
@@ -173,7 +173,7 @@
       serialization failure; 40002, a deferred constraint) and TB911 (a
       conflict refused at commit) are definite;
       08007 (a commit in doubt, -922), any other class 08 (the connection
-      lost, a timeout), and anything not documented as a rollback are
+      lost, a timeout), and anything that is not a rollback are
       indeterminate."
   [phase wrote? state]
   (case phase

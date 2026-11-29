@@ -8,8 +8,8 @@
   The history is checked under each consistency model of
   :consistency-models, each in a directory elle-<model> of its own, so a
   run says where the guarantees break: strict serializability (what
-  SERIALIZABLE on a primary that confirms its view should give),
-  serializability, and snapshot isolation as a lower bound."
+  SERIALIZABLE on the primary gives), serializability, and snapshot isolation
+  as a lower bound."
   (:require [clojure.string :as str]
             [clojure.tools.logging :refer [info]]
             [elle.list-append :as la]
