@@ -19,7 +19,7 @@
                     [history :as h]
                     [random :as rand]]
             [jepsen.turborel [isolation :as isolation]
-                             [sql :as sql]]))
+                             [client :as tc]]))
 
 (def table "MONOTONIC")
 
@@ -27,30 +27,30 @@
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[table (str "CREATE TABLE " table " (K INTEGER PRIMARY KEY, V BIGINT NOT NULL)")]]))
 
   (invoke! [this test op]
     (case (:f op)
       :inc  (let [k (int (:value op))]
-              (sql/with-txn [c conn test op true]
-                (let [v  (sql/->long (ffirst (sql/query c (str "SELECT V FROM " table
+              (tc/with-txn [c conn test op true]
+                (let [v  (tc/->long (ffirst (tc/query c (str "SELECT V FROM " table
                                                                " WHERE K = ?") k)))
                       v' (inc (or v 0))]
                   (if v
-                    (sql/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") v' k)
-                    (sql/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") k v'))
-                  (sql/result {k v'} {:key k}))))
-      :read (sql/with-txn [c conn test op false]
+                    (tc/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") v' k)
+                    (tc/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") k v'))
+                  (tc/result {k v'} {:key k}))))
+      :read (tc/with-txn [c conn test op false]
               (into (sorted-map)
                     (map (fn [[k v]] [(long k) (long v)]))
-                    (sql/query c (str "SELECT K, V FROM " table))))))
+                    (tc/query c (str "SELECT K, V FROM " table))))))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn completed-ops
   "Each ok client op, as {:process, :f, :invoke, :complete, :value {k v}},

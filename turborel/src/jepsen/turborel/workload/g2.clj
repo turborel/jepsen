@@ -11,7 +11,7 @@
                     [independent :as independent]]
             [jepsen.tests.adya :as adya]
             [jepsen.turborel [isolation :as isolation]
-                             [sql :as sql]]))
+                             [client :as tc]]))
 
 (defn tables
   []
@@ -20,25 +20,25 @@
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
-  (setup! [this test] (sql/create-tables! test (tables)))
+  (setup! [this test] (tc/create-tables! test (tables)))
 
   (invoke! [this test op]
     (let [[k [a-id b-id]] (:value op)
           k (int k)]
-      (sql/with-txn [c conn test op true]
-        (let [seen (concat (sql/query c "SELECT ID FROM G2_A WHERE K = ? AND MOD(V, 3) = 0" k)
-                           (sql/query c "SELECT ID FROM G2_B WHERE K = ? AND MOD(V, 3) = 0" k))]
+      (tc/with-txn [c conn test op true]
+        (let [seen (concat (tc/query c "SELECT ID FROM G2_A WHERE K = ? AND MOD(V, 3) = 0" k)
+                           (tc/query c "SELECT ID FROM G2_B WHERE K = ? AND MOD(V, 3) = 0" k))]
           (when (seq seen)
-            (sql/abort! {:seen (mapv first seen)}))
+            (tc/abort! {:seen (mapv first seen)}))
           (if a-id
-            (sql/execute! c "INSERT INTO G2_A (ID, K, V) VALUES (?, ?, 30)" (int a-id) k)
-            (sql/execute! c "INSERT INTO G2_B (ID, K, V) VALUES (?, ?, 30)" (int b-id) k))
+            (tc/execute! c "INSERT INTO G2_A (ID, K, V) VALUES (?, ?, 30)" (int a-id) k)
+            (tc/execute! c "INSERT INTO G2_B (ID, K, V) VALUES (?, ?, 30)" (int b-id) k))
           (:value op)))))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn workload
   [opts]

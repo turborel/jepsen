@@ -27,7 +27,7 @@
                     [util :as util :refer [meh]]]
             [jepsen.control.util :as cu]
             [jepsen.turborel [certs :as certs]
-                             [sql :as sql]]
+                             [client :as tc]]
             [clj-commons.slingshot :refer [try+]]))
 
 (def replication-port 7423)
@@ -84,7 +84,7 @@
   (str "# Written by the Jepsen suite as the node starts.\n"
        "[SERVER]\n"
        "HOST = [\"0.0.0.0\"]\n"
-       "PORT = " sql/client-port "\n"
+       "PORT = " tc/client-port "\n"
        "TLS = \"REQUIRED\"\n"
        "TLS_CERTIFICATE = \"" cert-file "\"\n"
        "TLS_KEY = \"" key-file "\"\n"
@@ -130,7 +130,7 @@
       (c/upload [(certs/node-cert-file d node)] cert-file)
       (c/upload [(certs/node-key-file d node)] key-file))
     (c/exec :chmod "0600" key-file)
-    (cu/write-file! (str sql/password "\n") password-file)
+    (cu/write-file! (str tc/password "\n") password-file)
     (c/exec :chmod "0600" password-file)
     (info "turboreld version:" (c/exec bin :--version))))
 
@@ -260,7 +260,7 @@
               :--dir    data-dir
               :--log    log-file
               :--config config-file
-              (when (and owner? (not (:standalone test))) [:--owner sql/user]))
+              (when (and owner? (not (:standalone test))) [:--owner tc/user]))
             :started))))))
 
 (defn kill-node!
@@ -294,7 +294,7 @@
 
 (defn await-port!
   [timeout-ms]
-  (cu/await-tcp-port sql/client-port {:timeout timeout-ms
+  (cu/await-tcp-port tc/client-port {:timeout timeout-ms
                                       :log-interval 10000}))
 
 ;; Roles, asked of each node
@@ -303,11 +303,11 @@
   "The role node gives itself, or nil if it cannot be asked in time."
   [test node]
   (try
-    (let [conn (sql/open! (assoc test :connect-timeout 2 :socket-timeout 3000)
-                          (sql/node-url test node))]
+    (let [conn (tc/open! (assoc test :connect-timeout 2 :socket-timeout 3000)
+                          (tc/node-url test node))]
       (try (.setAutoCommit conn true)
-           (sql/role conn)
-           (finally (sql/close! conn))))
+           (tc/role conn)
+           (finally (tc/close! conn))))
     (catch Exception _ nil)))
 
 (defn roles
@@ -372,7 +372,7 @@
     (when (:standalone test)
       ; A database kept in a directory and not replicated is given its
       ; first user by `user add`, before it is served.
-      (c/su (c/exec bin :--dir data-dir :user :add sql/user :--owner
+      (c/su (c/exec bin :--dir data-dir :user :add tc/user :--owner
                     :< password-file)))
     (start-node! test db node true)
     (await-port! 120000)
@@ -380,9 +380,9 @@
     (jepsen/synchronize test)
     (when (= node (first (:nodes test)))
       (info "Waiting for the group to elect a primary and make its first user")
-      (sql/with-admin-conn test 180000
-        (fn [conn] (sql/query conn "VALUES 1")))
-      (sql/create-schema! test)
+      (tc/with-admin-conn test 180000
+        (fn [conn] (tc/query conn "VALUES 1")))
+      (tc/create-schema! test)
       (info "The group serves; roles:" (roles test db)))
     (jepsen/synchronize test))
 

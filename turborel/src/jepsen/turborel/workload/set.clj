@@ -10,30 +10,30 @@
   (:require [jepsen [checker :as checker]
                     [client :as client]
                     [generator :as gen]]
-            [jepsen.turborel.sql :as sql]))
+            [jepsen.turborel.client :as tc]))
 
 (def table "SET_ELEMENTS")
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[table (str "CREATE TABLE " table " (V INTEGER PRIMARY KEY)")]]))
 
   (invoke! [this test op]
     (case (:f op)
-      :add  (sql/with-txn [c conn test op true]
-              (sql/execute! c (str "INSERT INTO " table " (V) VALUES (?)") (int (:value op)))
+      :add  (tc/with-txn [c conn test op true]
+              (tc/execute! c (str "INSERT INTO " table " (V) VALUES (?)") (int (:value op)))
               (:value op))
-      :read (sql/with-txn [c conn test op false]
+      :read (tc/with-txn [c conn test op false]
               (into (sorted-set)
                     (map (comp long first))
-                    (sql/query c (str "SELECT V FROM " table))))))
+                    (tc/query c (str "SELECT V FROM " table))))))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn adds
   []

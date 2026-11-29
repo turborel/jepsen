@@ -19,7 +19,7 @@
                     [client :as client]
                     [generator :as gen]
                     [history :as h]]
-            [jepsen.turborel.sql :as sql])
+            [jepsen.turborel.client :as tc])
   (:import (com.turborel.jdbc TurborelConnection)
            (java.sql Connection)))
 
@@ -31,9 +31,9 @@
   "The client's connection to its own node, made if it has none."
   ^Connection [client test]
   (or @(:backup client)
-      (let [c (sql/open! test (sql/node-url test (:node client)))]
+      (let [c (tc/open! test (tc/node-url test (:node client)))]
         (.setAutoCommit c true)
-        (sql/execute! c "SET STATEMENT.TIMEOUT_MS = 5000")
+        (tc/execute! c "SET STATEMENT.TIMEOUT_MS = 5000")
         (swap! (:session client) inc)
         (reset! (:backup client) c))))
 
@@ -43,20 +43,20 @@
   (try
     (let [c (backup-conn! client test)]
       (when position
-        (sql/execute! c "SET REPLICATION.READ_AFTER = ?" (long position)))
-      (let [r (try (sql/role c)
+        (tc/execute! c "SET REPLICATION.READ_AFTER = ?" (long position)))
+      (let [r (try (tc/role c)
                    (catch Exception _ nil))
-            v (sql/->long (ffirst (sql/query c (str "SELECT V FROM " table " WHERE K = ?")
+            v (tc/->long (ffirst (tc/query c (str "SELECT V FROM " table " WHERE K = ?")
                                              (int (:key client)))))]
         (when position
-          (sql/execute! c "SET REPLICATION.READ_AFTER = 0"))
+          (tc/execute! c "SET REPLICATION.READ_AFTER = 0"))
         (assoc op :type :ok
                :value (merge (:value op)
                              {:read v, :session @(:session client)
                               :role (:role r), :member (:member r)}))))
     (catch Exception e
-      (sql/drop-conn! (:backup client))
-      (assoc op :type :fail, :error (sql/error-of :body e)))))
+      (tc/drop-conn! (:backup client))
+      (assoc op :type :fail, :error (tc/error-of :body e)))))
 
 (defrecord Client [node key conn backup session written]
   client/Client
@@ -64,15 +64,15 @@
     (assoc this
            :node    node
            :key     (swap! next-key inc)
-           :conn    (sql/conn-state)
-           :backup  (sql/conn-state)
+           :conn    (tc/conn-state)
+           :backup  (tc/conn-state)
            :session (atom 0)
            ; {:v the last value acknowledged, :position its commit's,
            ;  :attempted the highest value tried}
            :written (atom {:v nil, :position nil, :attempted 0})))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[table (str "CREATE TABLE " table " (K INTEGER PRIMARY KEY, V BIGINT NOT NULL)")]]))
 
   (invoke! [this test op]
@@ -81,11 +81,11 @@
       (let [v   (inc (:attempted @written))
             _   (swap! written assoc :attempted v)
             k   (int key)
-            op' (sql/with-txn [c conn test (assoc op :value {:key key, :v v}) true]
-                  (when (zero? (sql/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?")
+            op' (tc/with-txn [c conn test (assoc op :value {:key key, :v v}) true]
+                  (when (zero? (tc/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?")
                                              (long v) k))
-                    (sql/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") k (long v)))
-                  (sql/result {:key key, :v v} {}))]
+                    (tc/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") k (long v)))
+                  (tc/result {:key key, :v v} {}))]
         (if (= :ok (:type op'))
           (let [pos (some-> @conn (.unwrap TurborelConnection) .commitPosition)]
             (swap! written assoc :v v :position pos)
@@ -108,8 +108,8 @@
   (teardown! [this test])
 
   (close! [this test]
-    (sql/drop-conn! conn)
-    (sql/drop-conn! backup)))
+    (tc/drop-conn! conn)
+    (tc/drop-conn! backup)))
 
 (defn checker
   []

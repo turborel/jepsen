@@ -23,16 +23,16 @@
                     [generator :as gen]
                     [history :as h]
                     [util :as util]]
-            [jepsen.turborel.sql :as sql])
+            [jepsen.turborel.client :as tc])
   (:import (java.sql Connection)))
 
 (def next-mark (atom 0))
 
 (defn- conn!
   ^Connection [test]
-  (let [c (sql/open! test (sql/group-url test))]
-    (sql/execute! c "SET LOCKS.WAIT = 'ON'")
-    (sql/execute! c "SET LOCKS.TIMEOUT_MS = 200")
+  (let [c (tc/open! test (tc/group-url test))]
+    (tc/execute! c "SET LOCKS.WAIT = 'ON'")
+    (tc/execute! c "SET LOCKS.TIMEOUT_MS = 200")
     c))
 
 (defrecord Client []
@@ -40,7 +40,7 @@
   (open! [this test node] this)
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [["CLOSE_LOCK" "CREATE TABLE CLOSE_LOCK (ID BIGINT PRIMARY KEY, N BIGINT NOT NULL)"]
             ["CLOSE_MARK" "CREATE TABLE CLOSE_MARK (ID BIGINT PRIMARY KEY)"]]))
 
@@ -53,30 +53,30 @@
         (vreset! a (conn! test))
         (vreset! b (conn! test))
         ; A row of this case's own, committed, then held by A.
-        (sql/execute! @a "INSERT INTO CLOSE_LOCK (ID, N) VALUES (?, 0)" (long mark))
+        (tc/execute! @a "INSERT INTO CLOSE_LOCK (ID, N) VALUES (?, 0)" (long mark))
         (.commit ^Connection @a)
-        (sql/execute! @a "UPDATE CLOSE_LOCK SET N = N + 1 WHERE ID = ?" (long mark))
-        (sql/execute! @b "INSERT INTO CLOSE_MARK (ID) VALUES (?)" (long mark))
-        (let [blocked (try (sql/execute! @b "UPDATE CLOSE_LOCK SET N = N + 1 WHERE ID = ?" (long mark))
+        (tc/execute! @a "UPDATE CLOSE_LOCK SET N = N + 1 WHERE ID = ?" (long mark))
+        (tc/execute! @b "INSERT INTO CLOSE_MARK (ID) VALUES (?)" (long mark))
+        (let [blocked (try (tc/execute! @b "UPDATE CLOSE_LOCK SET N = N + 1 WHERE ID = ?" (long mark))
                            nil
                            (catch java.sql.SQLException e (.getSQLState e)))
               rolled  (when (= :rollback-fails how)
-                        (.setNetworkTimeout ^Connection @b sql/direct-executor 1)
+                        (.setNetworkTimeout ^Connection @b tc/direct-executor 1)
                         (try (.rollback ^Connection @b) :rolled-back
                              (catch Exception e :rollback-failed)))]
           (util/meh (.close ^Connection @b))
           (util/meh (.rollback ^Connection @a))
           (util/meh (.close ^Connection @a))
-          (let [seen (sql/with-admin-conn
+          (let [seen (tc/with-admin-conn
                        test 30000
-                       (fn [c] (seq (sql/query c "SELECT ID FROM CLOSE_MARK WHERE ID = ?" (long mark)))))]
+                       (fn [c] (seq (tc/query c "SELECT ID FROM CLOSE_MARK WHERE ID = ?" (long mark)))))]
             (assoc op :type :ok
                    :value {:how how, :mark mark, :blocked blocked, :rollback rolled
                            :committed (boolean seen)})))
         (catch Exception e
-          (some-> @b sql/close!)
-          (some-> @a sql/close!)
-          (assoc op :type :fail, :error (sql/error-of :setup e))))))
+          (some-> @b tc/close!)
+          (some-> @a tc/close!)
+          (assoc op :type :fail, :error (tc/error-of :setup e))))))
 
   (teardown! [this test])
   (close! [this test]))

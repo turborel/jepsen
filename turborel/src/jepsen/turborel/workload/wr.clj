@@ -9,7 +9,7 @@
                     [client :as client]
                     [store :as store]]
             [jepsen.tests.cycle.wr :as wr]
-            [jepsen.turborel.sql :as sql]
+            [jepsen.turborel.client :as tc]
             [jepsen.turborel.workload.append :refer [final-reads models-checker]]))
 
 (defn table
@@ -26,25 +26,25 @@
   [conn test [f k v :as mop]]
   (let [t (table test k)]
     (case f
-      :r [f k (sql/->long (ffirst (sql/query conn (str "SELECT V FROM " t " WHERE K = ?")
+      :r [f k (tc/->long (ffirst (tc/query conn (str "SELECT V FROM " t " WHERE K = ?")
                                              (int k))))]
-      :w (do (when (zero? (sql/execute! conn (str "UPDATE " t " SET V = ? WHERE K = ?")
+      :w (do (when (zero? (tc/execute! conn (str "UPDATE " t " SET V = ? WHERE K = ?")
                                         (long v) (int k)))
-               (sql/execute! conn (str "INSERT INTO " t " (K, V) VALUES (?, ?)")
+               (tc/execute! conn (str "INSERT INTO " t " (K, V) VALUES (?, ?)")
                              (int k) (long v)))
              mop))))
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
-  (setup! [this test] (sql/create-tables! test (tables test)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
+  (setup! [this test] (tc/create-tables! test (tables test)))
   (invoke! [this test op]
     (let [txn    (:value op)
           wrote? (boolean (some (comp #{:w} first) txn))]
-      (sql/with-txn [c conn test op wrote?]
+      (tc/with-txn [c conn test op wrote?]
         (mapv (partial mop! c test) txn))))
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn model-checker
   [opts model]

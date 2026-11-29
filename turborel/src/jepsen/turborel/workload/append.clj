@@ -19,7 +19,7 @@
                     [store :as store]]
             [jepsen.tests.cycle.append :as append]
             [jepsen.turborel [isolation :as isolation]
-                             [sql :as sql]]))
+                             [client :as tc]]))
 
 (defn table
   [test k]
@@ -44,36 +44,36 @@
   [conn test [f k v :as mop]]
   (let [t (table test k)]
     (case f
-      :r      [f k (parse-list (ffirst (sql/query conn (str "SELECT VAL FROM " t
+      :r      [f k (parse-list (ffirst (tc/query conn (str "SELECT VAL FROM " t
                                                             " WHERE K = ?")
                                                   (int k))))]
-      :append (let [n (sql/execute! conn (str "UPDATE " t " SET VAL = VAL || "
+      :append (let [n (tc/execute! conn (str "UPDATE " t " SET VAL = VAL || "
                                               "CAST(? AS CHARACTER VARYING(32)) "
                                               "WHERE K = ?")
                                     (str "," v) (int k))]
                 (when (zero? n)
-                  (sql/execute! conn (str "INSERT INTO " t " (K, VAL) VALUES (?, ?)")
+                  (tc/execute! conn (str "INSERT INTO " t " (K, VAL) VALUES (?, ?)")
                                 (int k) (str v)))
                 mop))))
 
 (defrecord Client [conn]
   client/Client
   (open! [this test node]
-    (assoc this :conn (sql/conn-state node)))
+    (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables! test (tables test)))
+    (tc/create-tables! test (tables test)))
 
   (invoke! [this test op]
     (let [txn    (:value op)
           wrote? (boolean (some (comp #{:append} first) txn))]
-      (sql/with-txn [c conn test op wrote?]
+      (tc/with-txn [c conn test op wrote?]
         (mapv (partial mop! c test) txn))))
 
   (teardown! [this test])
 
   (close! [this test]
-    (sql/drop-conn! conn)))
+    (tc/drop-conn! conn)))
 
 (defrecord FinalReads [f]
   gen/Generator

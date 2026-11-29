@@ -20,7 +20,7 @@
             [jepsen.control.util :as cu]
             [jepsen.nemesis.combined :as nc]
             [jepsen.turborel [db :as db]
-                             [sql :as sql]]))
+                             [client :as tc]]))
 
 (def fault-names
   "Every fault --nemesis may name."
@@ -277,19 +277,19 @@
   [test members]
   (let [text (db/members-text members)]
     ; Run once: a statement that may have taken effect is never sent again.
-    (sql/with-admin-conn
+    (tc/with-admin-conn
       test 20000 false
       (fn [conn]
-        (sql/ddl! conn (str "ALTER DATABASE REPLICATION MEMBERS '" text "'"))
+        (tc/ddl! conn (str "ALTER DATABASE REPLICATION MEMBERS '" text "'"))
         text))))
 
 (defn group-members
   "The members the primary says the group has: a map of node to number."
   [test]
-  (sql/with-admin-conn
+  (tc/with-admin-conn
     test 20000
     (fn [conn]
-      (->> (sql/query conn "SELECT MEMBER, ADDRESS FROM INFORMATION_SCHEMA.REPLICAS")
+      (->> (tc/query conn "SELECT MEMBER, ADDRESS FROM INFORMATION_SCHEMA.REPLICAS")
            (map (fn [[member address]]
                   [(first (str/split (str/trim (str address)) #":"))
                    (long member)]))
@@ -324,14 +324,14 @@
   [test node]
   (loop [i 0]
     (let [r (try
-              (let [conn (sql/open! (assoc test :connect-timeout 3 :socket-timeout 5000)
-                                    (sql/node-url test node))]
+              (let [conn (tc/open! (assoc test :connect-timeout 3 :socket-timeout 5000)
+                                    (tc/node-url test node))]
                 (try (.setAutoCommit conn true)
-                     (sql/query conn "VALUES 1")
+                     (tc/query conn "VALUES 1")
                      :serving
                      (catch java.sql.SQLException e
                        (if (= "25000" (.getSQLState e)) :refused :serving))
-                     (finally (sql/close! conn))))
+                     (finally (tc/close! conn))))
               (catch Exception _ :unreachable))]
       (if (and (not= :refused r) (< i 30))
         (do (Thread/sleep 1000) (recur (inc i)))
@@ -427,7 +427,7 @@
           (assoc op :value {:node node, :number number, :reused true})
           (catch Exception e
             (assoc op :value {:node node, :number number, :reused false
-                              :refusal (sql/error-of :ddl e)})))))))
+                              :refusal (tc/error-of :ddl e)})))))))
 
 (defn member-nemesis
   [db]

@@ -1,4 +1,4 @@
-(ns jepsen.turborel.sql
+(ns jepsen.turborel.client
   "JDBC access to Turborel through turborel-jdbc: connections, transactions,
   and the classification of failures into definite (:fail) and indeterminate
   (:info) outcomes.

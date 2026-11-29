@@ -28,7 +28,7 @@
                     [generator :as gen]
                     [history :as h]
                     [random :as rand]]
-            [jepsen.turborel.sql :as sql])
+            [jepsen.turborel.client :as tc])
   (:import (java.sql Connection SQLException)))
 
 (def probe "USERS_PROBE")
@@ -57,17 +57,17 @@
 (defn- with-conn
   "Calls (f conn) on a new autocommit connection, closed after."
   [test url f]
-  (let [^Connection c (sql/open! test url)]
+  (let [^Connection c (tc/open! test url)]
     (try (.setAutoCommit c true)
          (f c)
-         (finally (sql/close! c)))))
+         (finally (tc/close! c)))))
 
 (defn definite?
   "Did a failure of a statement made at once certainly leave it unmade? A
   refusal of its own (a syntax rule, a privilege, a duplicate, a node not
   taking changes) did; a lost connection or a timeout may not have."
   [^Throwable t]
-  (let [s (sql/sql-state t)]
+  (let [s (tc/sql-state t)]
     (boolean (and s (some #(str/starts-with? s %) ["42" "23" "25" "28" "40"])))))
 
 (defn- create!
@@ -77,15 +77,15 @@
         op (assoc op :value {:user u, :n n})
         connected (volatile! false)]
     (try
-      (with-conn test (sql/group-url test)
+      (with-conn test (tc/group-url test)
         (fn [c]
           (vreset! connected true)
-          (let [r (sql/role c)]
+          (let [r (tc/role c)]
             (when-not (= "PRIMARY" (:role r))
               (throw (ex-info "not the primary" {:role r})))
-            (sql/ddl! c (str "CREATE USER " u " PASSWORD '" (user-password n) "'"))
+            (tc/ddl! c (str "CREATE USER " u " PASSWORD '" (user-password n) "'"))
             (swap! created conj n)
-            (sql/ddl! c (str "GRANT SELECT ON " probe " TO " u))
+            (tc/ddl! c (str "GRANT SELECT ON " probe " TO " u))
             (swap! granted conj n)
             (assoc op :type :ok, :member (:member r)))))
       (catch clojure.lang.ExceptionInfo e
@@ -97,40 +97,40 @@
                               (not @connected) :fail ; nothing was sent
                               (definite? t)  :fail
                               :else          :info)
-                 :error (sql/error-of (if made? :grant :create) t)))))))
+                 :error (tc/error-of (if made? :grant :create) t)))))))
 
 (defn- list!
   [test op]
   (let [node (:node (:value op))]
     (try
-      (with-conn test (sql/node-url test node)
+      (with-conn test (tc/node-url test node)
         (fn [c]
-          (let [r (sql/role c)
-                us (->> (sql/query c "SELECT USER_NAME FROM INFORMATION_SCHEMA.USERS")
+          (let [r (tc/role c)
+                us (->> (tc/query c "SELECT USER_NAME FROM INFORMATION_SCHEMA.USERS")
                         (map (comp str/trim str first))
                         (into (sorted-set)))]
             (assoc op :type :ok
                    :value (assoc (:value op) :users us :role (:role r) :member (:member r))))))
       (catch Throwable t
-        (assoc op :type :fail, :error (sql/error-of :list t))))))
+        (assoc op :type :fail, :error (tc/error-of :list t))))))
 
 (defn- login!
   [test node n]
   (try
     (with-conn (assoc test :login [(user-name n) (user-password n)])
-               (sql/node-url test node)
+               (tc/node-url test node)
       (fn [c]
-        (sql/query c (str "SELECT COUNT(*) FROM " sql/user "." probe))
+        (tc/query c (str "SELECT COUNT(*) FROM " tc/user "." probe))
         :ok))
     (catch Throwable t
-      (sql/error-of :login t))))
+      (tc/error-of :login t))))
 
 (defrecord Client [node]
   client/Client
   (open! [this test node] (assoc this :node node))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[probe (str "CREATE TABLE " probe " (X INTEGER PRIMARY KEY)")]]))
 
   (invoke! [this test op]

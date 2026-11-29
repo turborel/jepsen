@@ -10,7 +10,7 @@
                     [generator :as gen]
                     [history :as h]
                     [random :as rand]]
-            [jepsen.turborel.sql :as sql]))
+            [jepsen.turborel.client :as tc]))
 
 (def table "INTERNAL")
 
@@ -18,28 +18,28 @@
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[table (str "CREATE TABLE " table " (K INTEGER PRIMARY KEY, V BIGINT NOT NULL)")]]))
 
   (invoke! [this test op]
     (let [{:keys [k v]} (:value op)
           k (int k)]
-      (sql/with-txn [c conn test op true]
-        (when (zero? (sql/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") (long v) k))
-          (sql/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") k (long v)))
-        (let [r1 (sql/->long (ffirst (sql/query c (str "SELECT V FROM " table " WHERE K = ?") k)))
-              _  (sql/execute! c (str "UPDATE " table " SET V = V + 1 WHERE K = ?") k)
-              r2 (sql/->long (ffirst (sql/query c (str "SELECT V FROM " table " WHERE K = ?") k)))
-              n  (sql/->long (ffirst (sql/query c (str "SELECT COUNT(*) FROM " table
+      (tc/with-txn [c conn test op true]
+        (when (zero? (tc/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") (long v) k))
+          (tc/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") k (long v)))
+        (let [r1 (tc/->long (ffirst (tc/query c (str "SELECT V FROM " table " WHERE K = ?") k)))
+              _  (tc/execute! c (str "UPDATE " table " SET V = V + 1 WHERE K = ?") k)
+              r2 (tc/->long (ffirst (tc/query c (str "SELECT V FROM " table " WHERE K = ?") k)))
+              n  (tc/->long (ffirst (tc/query c (str "SELECT COUNT(*) FROM " table
                                                        " WHERE V = ? AND K = ?")
                                                 (long (inc v)) k)))]
           (assoc (:value op) :read r1, :read-after-add r2, :count n)))))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn checker
   []

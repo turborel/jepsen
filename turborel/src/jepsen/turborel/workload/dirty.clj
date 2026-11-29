@@ -14,7 +14,7 @@
                     [generator :as gen]
                     [history :as h]
                     [random :as rand]]
-            [jepsen.turborel.sql :as sql]))
+            [jepsen.turborel.client :as tc]))
 
 (def table "DIRTY")
 
@@ -22,34 +22,34 @@
 
 (defn write!
   [c k v]
-  (when (zero? (sql/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") (long v) (int k)))
-    (sql/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") (int k) (long v))))
+  (when (zero? (tc/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") (long v) (int k)))
+    (tc/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") (int k) (long v))))
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[table (str "CREATE TABLE " table " (K INTEGER PRIMARY KEY, V BIGINT NOT NULL)")]]))
 
   (invoke! [this test op]
     (let [{:keys [k v v2]} (:value op)]
       (case (:f op)
-        :abort-write (sql/with-txn [c conn test op true]
+        :abort-write (tc/with-txn [c conn test op true]
                        (write! c k v)
-                       (sql/abort! :rolled-back-on-purpose))
-        :write2      (sql/with-txn [c conn test op true]
+                       (tc/abort! :rolled-back-on-purpose))
+        :write2      (tc/with-txn [c conn test op true]
                        (write! c k v)
                        (write! c k v2)
                        (:value op))
-        :read        (sql/with-txn [c conn test op false]
+        :read        (tc/with-txn [c conn test op false]
                        (into (sorted-map)
                              (map (fn [[k v]] [(long k) (long v)]))
-                             (sql/query c (str "SELECT K, V FROM " table)))))))
+                             (tc/query c (str "SELECT K, V FROM " table)))))))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn generator
   []

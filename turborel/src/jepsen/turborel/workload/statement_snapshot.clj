@@ -14,7 +14,7 @@
                     [generator :as gen]
                     [history :as h]
                     [random :as rand]]
-            [jepsen.turborel.sql :as sql]))
+            [jepsen.turborel.client :as tc]))
 
 (def table "STMT_PAIRS")
 
@@ -22,40 +22,40 @@
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[table (str "CREATE TABLE " table " (K INTEGER PRIMARY KEY, V BIGINT NOT NULL)")]])
-    (sql/with-admin-conn
+    (tc/with-admin-conn
       test 180000
       (fn [c]
         (locking table
-          (when (empty? (sql/query c (str "SELECT K FROM " table)))
+          (when (empty? (tc/query c (str "SELECT K FROM " table)))
             (doseq [k (range (* 2 pair-count))]
-              (sql/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, 0)") (int k))))))))
+              (tc/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, 0)") (int k))))))))
 
   (invoke! [this test op]
     (let [{:keys [pair v]} (:value op)
           a (int (* 2 pair))
           b (int (inc (* 2 pair)))]
       (case (:f op)
-        :write     (sql/with-txn [c conn test op true]
-                     (sql/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") (long v) a)
-                     (sql/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") (long v) b)
+        :write     (tc/with-txn [c conn test op true]
+                     (tc/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") (long v) a)
+                     (tc/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") (long v) b)
                      (:value op))
-        :read-in   (sql/with-txn [c conn test op false]
+        :read-in   (tc/with-txn [c conn test op false]
                      (let [m (into {} (map (fn [[k x]] [(long k) (long x)]))
-                                   (sql/query c (str "SELECT K, V FROM " table " WHERE K IN (?, ?)") a b))]
+                                   (tc/query c (str "SELECT K, V FROM " table " WHERE K IN (?, ?)") a b))]
                        (assoc (:value op) :seen [(get m (long a)) (get m (long b))])))
-        :read-join (sql/with-txn [c conn test op false]
-                     (let [[x y] (first (sql/query c (str "SELECT P.V, Q.V FROM " table " P, " table " Q"
+        :read-join (tc/with-txn [c conn test op false]
+                     (let [[x y] (first (tc/query c (str "SELECT P.V, Q.V FROM " table " P, " table " Q"
                                                           " WHERE P.K = ? AND Q.K = ?")
                                                    a b))]
-                       (assoc (:value op) :seen [(sql/->long x) (sql/->long y)]))))))
+                       (assoc (:value op) :seen [(tc/->long x) (tc/->long y)]))))))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn generator
   []

@@ -20,43 +20,43 @@
                     [history :as h]]
             [jepsen.tests.bank :as bank]
             [jepsen.turborel [isolation :as isolation]
-                             [sql :as sql]]))
+                             [client :as tc]]))
 
 (def table "BANK")
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[table (str "CREATE TABLE " table " (ID INTEGER PRIMARY KEY, "
                         "BALANCE BIGINT NOT NULL, CHECK (BALANCE >= 0))")]])
-    (sql/with-admin-conn
+    (tc/with-admin-conn
       test 180000
       (fn [c]
         (locking table
-          (when (empty? (sql/query c (str "SELECT ID FROM " table)))
+          (when (empty? (tc/query c (str "SELECT ID FROM " table)))
             (let [accts (:accounts test)
                   each  (quot (:total-amount test) (count accts))]
               (info "opening" (count accts) "accounts of" each)
               (doseq [a accts]
-                (sql/execute! c (str "INSERT INTO " table " (ID, BALANCE) VALUES (?, ?)")
+                (tc/execute! c (str "INSERT INTO " table " (ID, BALANCE) VALUES (?, ?)")
                               (int a) (long each)))))))))
 
   (invoke! [this test op]
     (case (:f op)
       :read
-      (sql/with-txn [c conn test op false]
+      (tc/with-txn [c conn test op false]
         (into (sorted-map)
               (map (fn [[id bal]] [(long id) (long bal)]))
-              (sql/query c (str "SELECT ID, BALANCE FROM " table))))
+              (tc/query c (str "SELECT ID, BALANCE FROM " table))))
 
       :read-each
-      (sql/with-txn [c conn test op false]
+      (tc/with-txn [c conn test op false]
         (into (sorted-map)
               (map (fn [a]
-                     [(long a) (sql/->long (ffirst (sql/query c (str "SELECT BALANCE FROM " table
+                     [(long a) (tc/->long (ffirst (tc/query c (str "SELECT BALANCE FROM " table
                                                                      " WHERE ID = ?")
                                                               (int a))))]))
               (:accounts test)))
@@ -64,23 +64,23 @@
       :transfer
       (let [{:keys [from to amount]} (:value op)
             checked? (:checked? op)]
-        (sql/with-txn [c conn test op true]
+        (tc/with-txn [c conn test op true]
           (when checked?
-            (let [b (sql/->long (ffirst (sql/query c (str "SELECT BALANCE FROM " table
+            (let [b (tc/->long (ffirst (tc/query c (str "SELECT BALANCE FROM " table
                                                           " WHERE ID = ?")
                                                    (int from))))]
               (when (or (nil? b) (< b amount))
-                (sql/abort! {:insufficient b}))))
-          (let [n (sql/execute! c (str "UPDATE " table " SET BALANCE = BALANCE - ? WHERE ID = ?")
+                (tc/abort! {:insufficient b}))))
+          (let [n (tc/execute! c (str "UPDATE " table " SET BALANCE = BALANCE - ? WHERE ID = ?")
                                 (long amount) (int from))]
-            (when (not= 1 n) (sql/abort! {:from-rows n})))
-          (let [n (sql/execute! c (str "UPDATE " table " SET BALANCE = BALANCE + ? WHERE ID = ?")
+            (when (not= 1 n) (tc/abort! {:from-rows n})))
+          (let [n (tc/execute! c (str "UPDATE " table " SET BALANCE = BALANCE + ? WHERE ID = ?")
                                 (long amount) (int to))]
-            (when (not= 1 n) (sql/abort! {:to-rows n})))
+            (when (not= 1 n) (tc/abort! {:to-rows n})))
           (:value op)))))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn read-each-checker
   "The bank checker over the :read-each ops, as if they were reads."

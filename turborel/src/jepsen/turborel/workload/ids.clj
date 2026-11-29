@@ -9,7 +9,7 @@
                     [client :as client]
                     [generator :as gen]
                     [history :as h]]
-            [jepsen.turborel.sql :as sql]))
+            [jepsen.turborel.client :as tc]))
 
 (defn tables
   []
@@ -20,33 +20,33 @@
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables! test (tables))
-    (sql/with-admin-conn
+    (tc/create-tables! test (tables))
+    (tc/with-admin-conn
       test 180000
       (fn [c]
         (locking tables
-          (when (empty? (sql/query c "SELECT X FROM IDS_ONE"))
-            (sql/ddl! c "CREATE SEQUENCE IDS_SEQ AS BIGINT START WITH 1")
-            (sql/execute! c "INSERT INTO IDS_ONE (X) VALUES (1)"))))))
+          (when (empty? (tc/query c "SELECT X FROM IDS_ONE"))
+            (tc/ddl! c "CREATE SEQUENCE IDS_SEQ AS BIGINT START WITH 1")
+            (tc/execute! c "INSERT INTO IDS_ONE (X) VALUES (1)"))))))
 
   (invoke! [this test op]
     (case (:f op)
-      :sequence (sql/with-txn [c conn test op true]
-                  (let [v (sql/->long (ffirst (sql/query c "SELECT NEXT VALUE FOR IDS_SEQ FROM IDS_ONE")))]
-                    (sql/execute! c "INSERT INTO IDS_SEQ_USED (ID) VALUES (?)" v)
+      :sequence (tc/with-txn [c conn test op true]
+                  (let [v (tc/->long (ffirst (tc/query c "SELECT NEXT VALUE FOR IDS_SEQ FROM IDS_ONE")))]
+                    (tc/execute! c "INSERT INTO IDS_SEQ_USED (ID) VALUES (?)" v)
                     v))
-      :identity (sql/with-txn [c conn test op true]
-                  (sql/->long (ffirst (sql/query c (str "SELECT ID FROM FINAL TABLE "
+      :identity (tc/with-txn [c conn test op true]
+                  (tc/->long (ffirst (tc/query c (str "SELECT ID FROM FINAL TABLE "
                                                         "(INSERT INTO IDS_IDENTITY (TAG) VALUES (1))")))))
-      :read     (sql/with-txn [c conn test op false]
-                  {:sequence (mapv (comp long first) (sql/query c "SELECT ID FROM IDS_SEQ_USED"))
-                   :identity (mapv (comp long first) (sql/query c "SELECT ID FROM IDS_IDENTITY"))})))
+      :read     (tc/with-txn [c conn test op false]
+                  {:sequence (mapv (comp long first) (tc/query c "SELECT ID FROM IDS_SEQ_USED"))
+                   :identity (mapv (comp long first) (tc/query c "SELECT ID FROM IDS_IDENTITY"))})))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn duplicates
   [xs]

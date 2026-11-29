@@ -8,7 +8,7 @@
             [jepsen.tests.long-fork :as lf]
             [jepsen.checker :as checker]
             [jepsen.turborel [isolation :as isolation]
-                             [sql :as sql]]))
+                             [client :as tc]]))
 
 (def table "LONG_FORK")
 
@@ -16,29 +16,29 @@
 
 (defrecord Client [conn]
   client/Client
-  (open! [this test node] (assoc this :conn (sql/conn-state node)))
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
 
   (setup! [this test]
-    (sql/create-tables!
+    (tc/create-tables!
       test [[table (str "CREATE TABLE " table " (K INTEGER PRIMARY KEY, V INTEGER NOT NULL)")]]))
 
   (invoke! [this test op]
     (case (:f op)
-      :write (sql/with-txn [c conn test op true]
+      :write (tc/with-txn [c conn test op true]
                (doseq [[_ k v] (:value op)]
-                 (sql/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)")
+                 (tc/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)")
                                (int k) (int v)))
                (:value op))
-      :read  (sql/with-txn [c conn test op false]
+      :read  (tc/with-txn [c conn test op false]
                (mapv (fn [[f k _]]
-                       [f k (some-> (ffirst (sql/query c (str "SELECT V FROM " table
+                       [f k (some-> (ffirst (tc/query c (str "SELECT V FROM " table
                                                               " WHERE K = ?")
                                                        (int k)))
                                     long)])
                      (:value op)))))
 
   (teardown! [this test])
-  (close! [this test] (sql/drop-conn! conn)))
+  (close! [this test] (tc/drop-conn! conn)))
 
 (defn workload
   [opts]
