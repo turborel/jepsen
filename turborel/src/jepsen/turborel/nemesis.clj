@@ -344,8 +344,10 @@
   (c/on-nodes test [node]
               (fn [_ _]
                 (db/kill-node! db)
-                (c/su (c/exec :rm :-rf db/data-dir)
-                      (c/exec :mkdir :-p db/data-dir))
+                ; The directory may be a lazyfs mount, which cannot be
+                ; removed itself: its contents are.
+                (c/su (c/exec :mkdir :-p db/data-dir)
+                      (c/exec :find db/data-dir :-mindepth 1 :-delete))
                 :wiped)))
 
 (defn remove-member!

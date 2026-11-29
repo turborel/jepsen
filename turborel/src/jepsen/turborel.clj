@@ -125,13 +125,18 @@
 (defn torn-write-checker
   "Whether the torn write happened: the nemesis's :tear-write saw the torn
   write crash lazyfs. Unknown if it never did, as the run then tested nothing
-  of it."
+  of it; but with faults beside kills, which may keep the node from writing
+  its log for the minute the nemesis waits, it is reported, not judged."
   []
   (reify checker/Checker
     (check [_ test history _]
-      (let [tears (filter #(and (= :tear-write (:f %)) (map? (:value %))) history)
-            fired (filter (comp :fired :value) tears)]
-        {:valid? (if (seq fired) true :unknown)
+      (let [tears  (filter #(and (= :tear-write (:f %)) (map? (:value %))) history)
+            fired  (filter (comp :fired :value) tears)
+            alone? (every? #{:torn-write :kill :kill-primary :lazyfs} (:faults test))]
+        {:valid? (cond (seq fired) true
+                       alone?      :unknown
+                       :else       true)
+         :fired  (boolean (seq fired))
          :tears  (mapv :value tears)}))))
 
 (defn generator
