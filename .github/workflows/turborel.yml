@@ -172,6 +172,7 @@ jobs:
           {
             echo "image: $IMAGE"
             echo "image digest: $(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+            echo "image revision: $(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")"
             echo "turboreld: $(dist/turboreld --version)"
             echo "turborel-java: $(git -C turborel-java rev-parse HEAD) ($DRIVER_REF)"
             echo "suite: $GITHUB_SHA"

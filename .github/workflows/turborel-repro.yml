@@ -83,6 +83,7 @@ jobs:
         run: |
           docker pull "$IMAGE"
           echo "image digest: $(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+          echo "image revision: $(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")"
           mkdir -p "$RUNNER_TEMP/tr/data" "$RUNNER_TEMP/tr/sock"
           echo repro-password | docker run -i --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/tr/data:/data" "$IMAGE" --dir /data/db user add repro --owner

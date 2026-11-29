@@ -168,7 +168,7 @@ store also holds `verdict.json`, the result the table is made from. In the store
 | `timeline.html` | each process's operations over time |
 | `latency-raw.png`, `latency-quantiles.png`, `rate.png` | latency and throughput, with the faults shaded |
 | `n1/` … | each node's `turboreld.log` (the diagnostics, a line of JSON each), `stdout.log`, `turboreld.toml` and `data-listing.txt`, the data directory's files |
-| `versions.txt` | the image, its digest, `turboreld --version`, the driver's commit and the suite's |
+| `versions.txt` | the image, its digest, the commit it was built from (its `org.opencontainers.image.revision` label, if it has one), `turboreld --version`, the driver's commit and the suite's |
 
 A completed operation is `:ok`, `:fail` (it certainly did not take effect)
 or `:info` (it may have). A transaction that failed before its COMMIT was
