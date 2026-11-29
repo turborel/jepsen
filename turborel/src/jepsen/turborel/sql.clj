@@ -211,10 +211,15 @@
   reopen, or TB910, which said so before?"
   [^Throwable t]
   (let [state (sql-state t)
-        msg   (str (.getMessage t))]
+        ; turborel-jdbc may wrap the server's failure, as
+        ; SQLTransientConnectionException of 08004, keeping it as the cause.
+        msgs  (->> (iterate #(.getCause ^Throwable %) t)
+                   (take-while some?)
+                   (take 8)
+                   (map #(str (.getMessage ^Throwable %))))]
     (boolean (or (= "TB910" state)
                  (and (#{"08004" "08006"} state)
-                      (re-find #"opened again|D1413|D1427" msg))))))
+                      (some #(re-find #"opened again|D1413|D1427" %) msgs))))))
 
 (defn error-of
   "A compact description of a failure for the history."

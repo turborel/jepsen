@@ -54,3 +54,8 @@
   (is (sql/reopened? (SQLException. "x" "TB910")))
   (is (not (sql/reopened? (SQLException. "the TLS handshake failed" "08006"))))
   (is (not (sql/reopened? (SQLException. "the server has as many connections as it takes" "08004")))))
+
+(deftest reopened-wrapped-test
+  (is (sql/reopened? (java.sql.SQLTransientConnectionException.
+                       "cannot connect" "08004"
+                       (SQLException. "the database is being opened again" "08004")))))

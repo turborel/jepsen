@@ -188,20 +188,18 @@ served it.
 
 ## What the suite finds
 
-The nightly matrix's invalid results, each checked by hand in its history
-and its nodes' logs, are tracked in
-[turborel/turborel#72](https://github.com/turborel/turborel/issues/72).
-At the time of writing they fall in these classes, and no other:
+The nightly matrix's invalid results are checked by hand in their
+histories and their nodes' logs before they are reported. The kinds of
+fault the suite is built to find, and has found in Turborel:
 
-| Finding | Tests it shows in |
+| Kind | What shows it |
 |---|---|
-| A node that has lost its majority (cut off by a partition, one-way or a ring included; paused; or just restarted in its saved view) still says PRIMARY in `INFORMATION_SCHEMA.REPLICAS` and serves stale reads | `append`, `wr`, `counter`, `monotonic`, `set-full` under partitions, pauses and kills, at every level |
-| A restarted node serves its last checkpoint, which no run ever takes past the group's creation, until it catches up: users missing, logins refused, live sessions told their user was dropped; catch-up grows with the run | `users` |
-| A node lists a user and refuses its login | `users` |
-| A prepared `SELECT … FROM FINAL TABLE (INSERT …)` executed by several sessions returns one identity value to two of them | `ids`, and `turborel-repro` |
-| `ALTER DATABASE REPLICATION MEMBERS` gives a removed member's number again; a removed member serves on | `append` under `member` |
-| A full disk wedges a member's replica until its server restarts; enough such members stop the group | `append` under `disk-full` |
-| With clocks running at rates up to 30% apart, the group may serve no change for minutes | `append` under `clock` or `--faketime` |
+| Stale reads by a node that has lost its majority (cut off by a partition, one-way or a ring included; paused; or just restarted in its saved view) while it still says PRIMARY in `INFORMATION_SCHEMA.REPLICAS` | Elle's real-time anomalies in `append` and `wr`; `counter`, `monotonic` and `set-full` reads below what was acknowledged, under partitions, pauses and kills, at every level |
+| A restarted node serving an older state than it served before, until it catches up: users missing, logins refused, live sessions ended | `users`, its catch-up times by run length |
+| Generated values handed out twice | `ids`, and the `turborel-repro` reproduction, by prepared and plain statements |
+| Membership changes breaking their rules: a member number given again, a removed member serving on | `member`'s checks |
+| A transient fault leaving a member, or the group, unable to go on after it is healed | the `recovery` check, under `disk-full`, `clock` and `member` |
+| Commits lost, or a rolled-back transaction committed | Elle's G1a and the `set`, `bank`, `close` and `dirty` checks under `lazyfs` and `torn-write` |
 
 ## Running elsewhere
 
