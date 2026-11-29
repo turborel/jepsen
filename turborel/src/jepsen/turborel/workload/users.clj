@@ -13,11 +13,12 @@
   The final phase, every fault healed, lists the users of every node, and
   logs in to every node as every user made.
 
-  Checked: a node that listed a user lists it from then on (a user it
-  forgets, if only for a while, is a regression of its catalog), and at the
-  end every node lists, and takes a login of, every user whose CREATE USER
-  was acknowledged. Logins refused during the run are counted by node and
-  role, as a backup may lag."
+  Checked: at the end every node lists, and takes a login of, every user
+  whose CREATE USER was acknowledged; and a primary never forgets a user it
+  listed. A backup whose database is opened again recovers from its last
+  checkpoint alone and takes the rest from the group (see RULES.md D57), so
+  until it catches up it lists fewer users than it did, and refuses their
+  logins: those are counted, by node and role, not failed."
   (:require [clojure.string :as str]
             [clojure.tools.logging :refer [info warn]]
             [jepsen [checker :as checker]
@@ -202,11 +203,13 @@
                                             (map? (:error %))))
                               (map (fn [op] [(:node (:value op)) (:sqlstate (:error op))]))
                               frequencies)]
-        {:valid?            (and (empty? forgot) (empty? missing)
+        {:valid?            (and (not-any? #(= "PRIMARY" (:role %)) forgot)
+                                 (empty? missing)
                                  (empty? refused-final) (empty? nodes-unlisted))
          :acknowledged      (count acked)
+         :forgotten-by-primary (vec (take 32 (filter #(= "PRIMARY" (:role %)) forgot)))
          :forgotten         (vec (take 32 forgot))
-         :forgotten-count   (count forgot)
+         :forgotten-count   (frequencies (map (juxt :node :role) forgot))
          :missing-at-end    missing
          :nodes-never-listed (vec nodes-unlisted)
          :refused-at-end    refused-final

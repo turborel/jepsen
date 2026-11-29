@@ -43,8 +43,7 @@
                   (if v
                     (sql/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?") v' k)
                     (sql/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") k v'))
-                  {::sql/value  {k v'}
-                   ::sql/extra  {:key k}})))
+                  (sql/result {k v'} {:key k}))))
       :read (sql/with-txn [c conn test op false]
               (into (sorted-map)
                     (map (fn [[k v]] [(long k) (long v)]))

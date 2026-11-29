@@ -85,8 +85,7 @@
                   (when (zero? (sql/execute! c (str "UPDATE " table " SET V = ? WHERE K = ?")
                                              (long v) k))
                     (sql/execute! c (str "INSERT INTO " table " (K, V) VALUES (?, ?)") k (long v)))
-                  {::sql/value {:key key, :v v}
-                   ::sql/extra {}})]
+                  (sql/result {:key key, :v v} {}))]
         (if (= :ok (:type op'))
           (let [pos (some-> @conn (.unwrap TurborelConnection) .commitPosition)]
             (swap! written assoc :v v :position pos)

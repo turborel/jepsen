@@ -305,12 +305,20 @@
       (warn t "unexpected failure in" (:f op)))
     (assoc op :type type, :error (error-of phase t))))
 
+(defrecord Result [value extra])
+
+(defn result
+  "A transaction body's result of value, with extra keys to merge into the
+  completed op."
+  [value extra]
+  (Result. value extra))
+
 (defn txn!
   "Runs (body conn) as one transaction on the primary, for op,
   and returns op completed: :ok with (body conn)'s value as :value, or the
   failure classified. wrote? says whether the transaction may write, so an
-  indeterminate commit is :info. A map body result with ::value is taken as
-  {::value v, ::extra {...}}, the extras merged into the completed op."
+  indeterminate commit is :info. A body that returns (result v extra) gives
+  the op the value v, and extra's keys merged into it."
   [holder test op wrote? body]
   (let [phase (volatile! :connect)]
     (try
@@ -324,9 +332,9 @@
           (let [v (body conn)]
             (vreset! phase :commit)
             (.commit conn)
-            (if (and (map? v) (contains? v ::value))
-              (merge (assoc op :type :ok, :value (::value v), :member (:member r))
-                     (::extra v))
+            (if (instance? Result v)
+              (merge (assoc op :type :ok, :value (:value v), :member (:member r))
+                     (:extra v))
               (assoc op :type :ok, :value v, :member (:member r))))))
       (catch clojure.lang.ExceptionInfo e
         (case (:type (ex-data e))

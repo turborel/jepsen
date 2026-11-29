@@ -42,3 +42,8 @@
            (sql/group-url test)))
     (is (= "jdbc:turborel://n2:7422/?tls_mode=verify-full&tls_roots=/tmp/ca.pem&connect_timeout=5"
            (sql/node-url test "n2")))))
+
+(deftest result-test
+  (testing "a sorted map of numbers is a value like any other, not a result"
+    (is (not (instance? jepsen.turborel.sql.Result (sorted-map 1 2)))))
+  (is (= {:value 1, :extra {:k 2}} (into {} (sql/result 1 {:k 2})))))

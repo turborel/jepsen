@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       workload:
-        description: "Workload, or all for every workload under the nemesis below"
+        description: "Workload; all for every workload under the nemesis below; nightly for the nightly matrix, whatever the inputs below"
         type: string
         default: append
       nemesis:
@@ -97,23 +97,27 @@ jobs:
             schedule) matrix=$(jq -c . turborel/ci/nightly.json) ;;
             push)     matrix=$(jq -c . turborel/ci/push.json) ;;
             *)
-              if [ "$WORKLOAD" = all ]; then
-                workloads=$(jq -c . turborel/ci/workloads.json)
+              if [ "$WORKLOAD" = nightly ]; then
+                matrix=$(jq -c . turborel/ci/nightly.json)
               else
-                workloads=$(jq -cn --arg w "$WORKLOAD" '[$w]')
-              fi
-              if [ "$ISOLATION" = all ]; then
-                levels='["serializable","repeatable-read","read-committed"]'
-              else
-                levels=$(jq -cn --arg i "$ISOLATION" '[$i]')
-              fi
-              matrix=$(jq -cn --argjson ws "$workloads" --argjson is "$levels" \
-                --arg n "$NEMESIS" --argjson t "$TIME_LIMIT" --argjson nodes "$NODES" \
-                --arg c "$CONCURRENCY" --arg e "$EXTRA" \
-                '[$ws[] as $w | $is[] as $i |
-                  {id: ($w + "-" + $i + "-" + ($n | gsub("[^a-z0-9-]"; "-"))),
-                   workload: $w, isolation: $i, nemesis: $n, time_limit: $t,
-                   nodes: $nodes, concurrency: $c, extra: $e}]') ;;
+                if [ "$WORKLOAD" = all ]; then
+                  workloads=$(jq -c . turborel/ci/workloads.json)
+                else
+                  workloads=$(jq -cn --arg w "$WORKLOAD" '[$w]')
+                fi
+                if [ "$ISOLATION" = all ]; then
+                  levels='["serializable","repeatable-read","read-committed"]'
+                else
+                  levels=$(jq -cn --arg i "$ISOLATION" '[$i]')
+                fi
+                matrix=$(jq -cn --argjson ws "$workloads" --argjson is "$levels" \
+                  --arg n "$NEMESIS" --argjson t "$TIME_LIMIT" --argjson nodes "$NODES" \
+                  --arg c "$CONCURRENCY" --arg e "$EXTRA" \
+                  '[$ws[] as $w | $is[] as $i |
+                    {id: ($w + "-" + $i + "-" + ($n | gsub("[^a-z0-9-]"; "-"))),
+                     workload: $w, isolation: $i, nemesis: $n, time_limit: $t,
+                     nodes: $nodes, concurrency: $c, extra: $e}]')
+              fi ;;
           esac
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "$matrix" | jq .
