@@ -140,7 +140,9 @@
   [test]
   (when (:disk-full test)
     (c/su
-      (when-not (re-find #"tmpfs" (meh (c/exec :findmnt :-n :-o "FSTYPE" base-dir)))
+      ; findmnt fails if base-dir is no mount point yet.
+      (when-not (re-find #"tmpfs" (try (c/exec :findmnt :-n :-o "FSTYPE" base-dir)
+                                       (catch Exception _ "")))
         (c/exec :mount :-t :tmpfs :-o (str "size=" (:disk-size test "512m"))
                 :tmpfs base-dir)))))
 

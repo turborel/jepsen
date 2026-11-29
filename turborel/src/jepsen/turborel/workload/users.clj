@@ -10,12 +10,14 @@
   - :login logs in to one node as a user made before, and reads USERS_PROBE
     as that user.
 
-  The final phase, every fault healed, lists the users of every node, and
-  logs in to every node as every user made.
+  The final phase, every fault healed, waits up to a minute for each node to
+  list every user made (:await-all, which reports how long it waited), then
+  logs in to each node as a sample of the users made and granted, one op at
+  a time.
 
-  Checked: at the end every node lists, and takes a login of, every user
-  whose CREATE USER was acknowledged; and a primary never forgets a user it
-  listed. A backup whose database is opened again recovers from its last
+  Checked: at the end every node lists every user whose CREATE USER was
+  acknowledged, and takes a login of each user sampled whose GRANT was too;
+  and a primary never forgets a user it listed. A backup whose database is opened again recovers from its last
   checkpoint alone and takes the rest from the group (see RULES.md D57), so
   until it catches up it lists fewer users than it did, and refuses their
   logins: those are counted, by node and role, not failed."
@@ -38,7 +40,19 @@
   "The numbers of the users whose CREATE USER was acknowledged."
   (atom (sorted-set)))
 
+(def granted
+  "The numbers of the users whose CREATE USER and GRANT were both
+  acknowledged: those a login must succeed as."
+  (atom (sorted-set)))
+
 (def next-user (atom 0))
+
+(def final-sample
+  "How many users the final phase logs in as on each node: the latest made,
+  and as many more drawn at random. Each login is a PBKDF2 of
+  SERVER.PASSWORD_ITERATIONS, so every user on every node would take
+  minutes, and its load alone keeps a small group changing views."
+  20)
 
 (defn- with-conn
   "Calls (f conn) on a new autocommit connection, closed after."
@@ -70,6 +84,7 @@
             (sql/ddl! c (str "CREATE USER " u " PASSWORD '" (user-password n) "'"))
             (swap! created conj n)
             (sql/ddl! c (str "GRANT SELECT ON " probe " TO " u))
+            (swap! granted conj n)
             (assoc op :type :ok, :member (:member r)))))
       (catch clojure.lang.ExceptionInfo e
         (assoc op :type :fail, :error {:not-primary (:role (ex-data e))}))
@@ -126,10 +141,35 @@
                     (if (= :ok r)
                       (assoc op :type :ok)
                       (assoc op :type :fail, :error r)))))
+      :await-all (let [node     (:node (:value op))
+                       deadline (+ (System/currentTimeMillis) 60000)
+                       want     (set (map user-name @created))
+                       t0       (System/currentTimeMillis)]
+                   ; Lists the node's users until it has every acknowledged
+                   ; one, or a minute passes: lag, told apart from loss.
+                   (loop []
+                     (let [r (list! test (assoc op :value {:node node}))
+                           us (:users (:value r))
+                           missing (when us (sort (remove us want)))]
+                       (cond (and us (empty? missing))
+                             (assoc r :f :await-all
+                                    :value (assoc (:value r) :waited-ms (- (System/currentTimeMillis) t0)))
+
+                             (< (System/currentTimeMillis) deadline)
+                             (do (Thread/sleep 500) (recur))
+
+                             :else
+                             (assoc op :type :fail
+                                    :value {:node node, :missing (vec (take 64 missing))
+                                            :missing-count (count missing)
+                                            :error (:error r)})))))
       :login-all (let [node (:node (:value op))
+                       all  (vec @granted)
+                       ns   (distinct (concat (take-last (quot final-sample 2) all)
+                                              (take (quot final-sample 2) (rand/shuffle all))))
                        rs   (into (sorted-map)
                                   (map (fn [n] [(user-name n) (login! test node n)]))
-                                  @created)
+                                  ns)
                        bad  (into (sorted-map) (remove (comp #{:ok} val) rs))]
                    (assoc op :type (if (empty? bad) :ok :fail)
                           :value (assoc (:value op) :tried (count rs) :refused bad)))))
@@ -141,18 +181,20 @@
   [test]
   (gen/mix [(gen/repeat {:f :create})
             (fn [test _] {:f :list, :value {:node (rand/nth (:nodes test))}})
-            (fn [test _] {:f :list, :value {:node (rand/nth (:nodes test))}})
-            (fn [test _] {:f :login, :value {:node (rand/nth (:nodes test))
-                                             :n    (when-let [s (seq @created)]
-                                                     (rand/nth (vec s)))}})]))
+            (fn [test _] (if (rand/bool 0.2)
+                           {:f :login, :value {:node (rand/nth (:nodes test))
+                                               :n    (when-let [s (seq @granted)]
+                                                       (rand/nth (vec s)))}}
+                           {:f :list, :value {:node (rand/nth (:nodes test))}}))]))
 
 (defn final-generator
+  "Waits for each node to list every acknowledged user, then logs in to each
+  as a sample of them, one op at a time, on one thread."
   [test]
-  (concat
-    (map (fn [node] (gen/until-ok (gen/repeat {:f :list, :value {:node node}})))
-         (:nodes test))
-    (map (fn [node] (gen/until-ok (gen/repeat {:f :login-all, :value {:node node}})))
-         (:nodes test))))
+  (gen/on-threads #{0}
+    (concat
+      (map (fn [node] {:f :await-all, :value {:node node}}) (:nodes test))
+      (map (fn [node] {:f :login-all, :value {:node node}}) (:nodes test)))))
 
 (defn checker
   []
@@ -180,16 +222,24 @@
                                                          :forgotten (vec (sort gone))}))))
                                        out))))
                          vec)
-            final-lists (->> lists
-                             (group-by (comp :node :value))
-                             (map (fn [[node ls]] [node (last (sort-by :index ls))]))
-                             (into (sorted-map)))
-            missing (->> final-lists
-                         (keep (fn [[node l]]
-                                 (let [m (remove (:users (:value l)) acked)]
-                                   (when (seq m) [node (vec (sort m))]))))
+            awaits  (->> ops
+                         (filter #(and (= :await-all (:f %)) (not= :invoke (:type %))))
+                         (group-by (comp :node :value))
+                         (map (fn [[node as]] [node (last (sort-by :index as))]))
                          (into (sorted-map)))
-            nodes-unlisted (remove (set (keys final-lists)) (:nodes test))
+            ; A node that never listed every acknowledged user within a
+            ; minute of the final phase: missing, as far as the test can
+            ; tell; one that did took :waited-ms to catch up.
+            missing (->> awaits
+                         (keep (fn [[node a]]
+                                 (when-not (= :ok (:type a))
+                                   [node (select-keys (:value a) [:missing-count :missing :error])])))
+                         (into (sorted-map)))
+            caught-up (->> awaits
+                           (keep (fn [[node a]]
+                                   (when (= :ok (:type a)) [node (:waited-ms (:value a))])))
+                           (into (sorted-map)))
+            nodes-unlisted (remove (set (keys awaits)) (:nodes test))
             logins-all (filter #(= :login-all (:f %)) ops)
             refused-final (->> logins-all
                                (group-by (comp :node :value))
@@ -211,6 +261,7 @@
          :forgotten         (vec (take 32 forgot))
          :forgotten-count   (frequencies (map (juxt :node :role) forgot))
          :missing-at-end    missing
+         :catch-up-ms       caught-up
          :nodes-never-listed (vec nodes-unlisted)
          :refused-at-end    refused-final
          :login-refusals-during-run run-refusals}))))
