@@ -20,3 +20,10 @@
   (let [r {:valid? false
            :workload {:valid? false, :duplicated {:identity (sorted-map 66 2)}}}]
     (is (= [{:check "workload", :found ["duplicated"]}] (:failed (v/summary r))))))
+
+(deftest zero-counts-test
+  (let [r {:valid? false
+           :workload {:valid? false
+                      :duplicated {:identity (sorted-map 66 2), :sequence {}}
+                      :lost {:sequence 0, :identity 0}}}]
+    (is (= ["duplicated"] (:found (first (:failed (v/summary r))))))))

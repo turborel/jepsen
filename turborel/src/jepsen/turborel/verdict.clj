@@ -26,6 +26,15 @@
                     :else                              [])))]
     (walk [] results)))
 
+(defn- found?
+  "Does x hold something found: a non-empty collection, or a map of them,
+  not a map of counts that are all zero or of empty collections?"
+  [x]
+  (cond (map? x)  (and (not (check? x)) (some found? (vals x)))
+        (coll? x) (boolean (seq x))
+        (number? x) (not (zero? x))
+        :else     false))
+
 (defn- findings
   "What a failed check found: Elle's anomaly types, or the names of its
   non-empty findings."
@@ -34,8 +43,8 @@
       (->> m
            (keep (fn [[k x]]
                    (when (and (not (#{:valid? :would-be-valid? :expected} k))
-                              (or (and (coll? x) (seq x) (not (map? x)))
-                                  (and (map? x) (seq x) (not (check? x)))))
+                              (coll? x)
+                              (found? x))
                      (name k))))
            (remove #{"ok-count" "acknowledged" "cases-made" "blocked-states"
                      "login-refusals-during-run" "forgotten" "forgotten-count"
