@@ -56,8 +56,10 @@ on:
 permissions:
   contents: read
 
+# A push supersedes the push before it; runs by hand and nightly runs each
+# run in a group of their own, so none waits on, or replaces, another.
 concurrency:
-  group: turborel-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.event_name == 'push' && format('turborel-push-{0}', github.ref) || format('turborel-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
