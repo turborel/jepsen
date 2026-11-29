@@ -76,8 +76,10 @@ SIGSTOP it. `lazyfs` mounts the data on lazyfs and loses un-fsynced writes
 on each kill, and `torn-write` tears one log write mid-run. `clock` bumps
 and strobes clocks, and gives each node its own clock by libfaketime, since
 containers share one; a check confirms the skew reached turboreld.
-`--faketime-monotonic real` has libfaketime fake the wall clock alone and
-leave CLOCK_MONOTONIC to the kernel. `packet`
+libfaketime fakes the wall clock alone, leaving CLOCK_MONOTONIC to the
+kernel; it would fake that with values of the wall clock that the kernel's
+own timeouts do not share, so a process's timed waits never end.
+`--faketime-monotonic fake` fakes it all the same. `packet`
 delays, drops, duplicates and reorders packets. `file-corruption` flips
 bits in and truncates one node's files. `disk-full` fills one node's data
 file system. `member` removes and adds members by `ALTER DATABASE

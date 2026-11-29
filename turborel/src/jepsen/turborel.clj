@@ -289,8 +289,8 @@
    [nil "--faketime FACTOR" "Run each node's turboreld under libfaketime, its clock offset by up to 30 s and running at a rate within FACTOR of the others'."
     :parse-fn parse-double]
 
-   [nil "--faketime-monotonic HOW" "With --faketime, fake CLOCK_MONOTONIC as well as the wall clock (fake), or leave it the kernel's (real)."
-    :default  :fake
+   [nil "--faketime-monotonic HOW" "With --faketime, leave CLOCK_MONOTONIC the kernel's (real), or fake it too (fake). libfaketime fakes it with values of the wall clock that the kernel's own timeouts, as of a futex, do not share, so a process's timed waits stop working."
+    :default  :real
     :parse-fn keyword
     :validate [#{:fake :real} "Must be fake or real"]]
 
