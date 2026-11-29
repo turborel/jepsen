@@ -317,26 +317,61 @@
 
 ;; Setup
 
+(defn transient-state?
+  "Is a failure of this SQLSTATE one that waiting may cure, while the group
+  elects a primary, makes its first user or a node comes back: none, a
+  connection's (class 08), a credential refused before the first user is
+  made (class 28), a node not taking changes (class 25), a rollback (class
+  40), a conflict, a cancel or a read-after timeout?"
+  [state]
+  (or (nil? state)
+      (some #(str/starts-with? state %) ["08" "28" "25" "40"])
+      (contains? #{"TB911" "TB920" "TBR01"} state)))
+
 (defn with-admin-conn
   "Calls (f conn) on an autocommit connection to the primary, retrying for
-  up to timeout-ms while the group elects one or a node is down."
-  [test timeout-ms f]
-  (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
-    (loop [attempt 1]
-      (let [r (try
-                (let [conn (open! test (group-url test))]
-                  (try (.setAutoCommit conn true)
-                       {:ok (f conn)}
-                       (finally (close! conn))))
-                (catch Throwable t
-                  (if (< (System/currentTimeMillis) deadline)
-                    (do (when (zero? (mod attempt 10))
-                          (info "waiting for the primary:" (.getMessage t)))
-                        ::retry)
-                    (throw t))))]
-        (if (= ::retry r)
-          (do (Thread/sleep 1000) (recur (inc attempt)))
-          (:ok r))))))
+  up to timeout-ms while the group elects one or a node is down. A failure
+  to connect is always tried again; a failure of f only if it is transient
+  and retry-f? (default true) says f may run twice."
+  ([test timeout-ms f]
+   (with-admin-conn test timeout-ms true f))
+  ([test timeout-ms retry-f? f]
+   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+     (loop [attempt 1]
+       (let [phase (volatile! :connect)
+             r     (try
+                     (let [conn (open! test (group-url test))]
+                       (try (.setAutoCommit conn true)
+                            (vreset! phase :run)
+                            {:ok (f conn)}
+                            (finally (close! conn))))
+                     (catch Throwable t
+                       (if (and (< (System/currentTimeMillis) deadline)
+                                (or (= :connect @phase)
+                                    (and retry-f? (transient-state? (sql-state t)))))
+                         (do (when (zero? (mod attempt 10))
+                               (info "waiting for the primary:" (.getMessage t)))
+                             ::retry)
+                         (throw t))))]
+         (if (= ::retry r)
+           (do (Thread/sleep 1000) (recur (inc attempt)))
+           (:ok r)))))))
+
+(defn schema-exists?
+  [conn schema]
+  (seq (query conn "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?"
+              (str/upper-case schema))))
+
+(defn create-schema!
+  "Makes the schema the suite's user works in by default, its own name's
+  (CREATE SCHEMA AUTHORIZATION), unless it is there."
+  [test]
+  (with-admin-conn
+    test 180000
+    (fn [conn]
+      (when-not (schema-exists? conn user)
+        (info "creating schema" (str/upper-case user))
+        (ddl! conn (str "CREATE SCHEMA AUTHORIZATION " (str/upper-case user)))))))
 
 (defn table-exists?
   [conn table]

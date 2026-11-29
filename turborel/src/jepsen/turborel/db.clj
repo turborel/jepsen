@@ -269,6 +269,7 @@
       (info "Waiting for the group to elect a primary and make its first user")
       (sql/with-admin-conn test 180000
         (fn [conn] (sql/query conn "VALUES 1")))
+      (sql/create-schema! test)
       (info "The group serves; roles:" (roles test db)))
     (jepsen/synchronize test))
 

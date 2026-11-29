@@ -242,8 +242,9 @@
   from then on given as members, a map of node to number."
   [test members]
   (let [text (db/members-text members)]
+    ; Run once: a statement that may have taken effect is never sent again.
     (sql/with-admin-conn
-      test 20000
+      test 20000 false
       (fn [conn]
         (sql/ddl! conn (str "ALTER DATABASE REPLICATION MEMBERS '" text "'"))
         text))))

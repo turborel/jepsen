@@ -91,9 +91,11 @@ crashes.
 
 ## Reading the results
 
-Each test job uploads its store as the artifact `store-<test>`, and its
-verdict as `summary-<test>`; the `Summary` job tabulates the verdicts and
-the anomalies found in the run's summary page. In a store, under
+Each test job uploads its store as the artifact `store-<test>`, one archive,
+`store.tar.gz` (Jepsen names a test's directory by its start time, whose
+colons an artifact's paths may not hold), and its verdict as
+`summary-<test>`; the `Summary` job tabulates the verdicts and the
+anomalies found in the run's summary page. In the store, under
 `turborel <workload> <faults>/<time>/`:
 
 | File | What it holds |
