@@ -15,3 +15,8 @@
     (is (= [{:check "workload/strict-serializable", :found ["G-single-item-realtime"]}] (:failed s)))
     (is (= [{:check "recovery", :why "no final op"}] (:unknown s)))
     (is (= [{:found ["G2-item"], :why "why"}] (:expected s)))))
+
+(deftest sorted-maps-test
+  (let [r {:valid? false
+           :workload {:valid? false, :duplicated {:identity (sorted-map 66 2)}}}]
+    (is (= [{:check "workload", :found ["duplicated"]}] (:failed (v/summary r))))))

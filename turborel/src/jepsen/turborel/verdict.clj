@@ -8,12 +8,18 @@
             [jepsen [checker :as checker]
                     [store :as store]]))
 
+(defn- check?
+  "Is x a check's result: a map with :valid?, and not a sorted map of
+  values, whose comparator a keyword cannot be looked up by?"
+  [x]
+  (and (map? x) (not (sorted? x)) (contains? x :valid?)))
+
 (defn- leaves
   "[path result] of every check in results whose :valid? is v and none of
   whose own checks is."
   [results v]
   (letfn [(walk [path m]
-            (let [kids (filter (fn [[_ x]] (and (map? x) (contains? x :valid?))) m)
+            (let [kids (filter (fn [[_ x]] (check? x)) m)
                   hits (mapcat (fn [[k x]] (walk (conj path k) x)) kids)]
               (cond (seq hits)                         hits
                     (= v (:valid? m))                  [[path m]]
@@ -29,7 +35,7 @@
            (keep (fn [[k x]]
                    (when (and (not (#{:valid? :would-be-valid? :expected} k))
                               (or (and (coll? x) (seq x) (not (map? x)))
-                                  (and (map? x) (seq x) (not (contains? x :valid?)))))
+                                  (and (map? x) (seq x) (not (check? x)))))
                      (name k))))
            (remove #{"ok-count" "acknowledged" "cases-made" "blocked-states"
                      "login-refusals-during-run" "forgotten" "forgotten-count"
@@ -55,7 +61,7 @@
                                   :why   (str (or (:error m) (:cause m) ""))})
                      (leaves results :unknown))
    :expected   (->> (tree-seq coll? seq results)
-                    (filter #(and (map? %) (:expected %) (false? (:would-be-valid? %))))
+                    (filter #(and (check? %) (:expected %) (false? (:would-be-valid? %))))
                     (mapv (fn [m] {:found (findings m), :why (:expected m)})))})
 
 (defn checker
