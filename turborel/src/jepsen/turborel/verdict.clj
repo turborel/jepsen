@@ -48,7 +48,7 @@
                      (name k))))
            (remove #{"ok-count" "acknowledged" "cases-made" "blocked-states"
                      "login-refusals-during-run" "forgotten" "forgotten-count"
-                     "final-types" "reads" "by-f" "read-after-on"})
+                     "final-types" "reads" "by-f" "read-after-on" "catch-up-ms"})
            vec)))
 
 (defn- json

@@ -360,10 +360,19 @@
               (assoc op :value {:added node, :number number, :members text
                                 :started started})))
           (catch Exception e
-            (let [now (refresh-members! test db)]
+            ; The statement may have taken effect. If the primary lists the
+            ; node as a member now, start it, as a member that never runs
+            ; would leave the group short of its majority.
+            (wipe-node! test db node)
+            (let [now     (refresh-members! test db)
+                  started (when (contains? now node)
+                            (c/on-nodes test [node]
+                                        (fn [t n] (db/start-node! t db n false))))]
               (swap! (:state db) update :next max (inc number))
+              (swap! (:state db) update :given conj number)
               (assoc op :value {:added node, :number number
-                                :error (.getMessage e), :members-now now}))))))))
+                                :error (.getMessage e), :members-now now
+                                :started started}))))))))
 
 (defn reuse-number!
   "Tries to add a removed node back under the number it had: the group must

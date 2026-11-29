@@ -84,7 +84,7 @@ these guarantees:
 | `packet` | slow, lost and reordered packets | Latency, loss, duplication and reordering of packets (tc netem) |
 | `file-corruption` | file corruption | Bits flipped in one node's data files, and its log's files truncated |
 | `disk-full` | full disk | The data's file system, a tmpfs of `--disk-size` on each node, filled on one node, the primary or a minority, then freed |
-| `member` | membership changes | `ALTER DATABASE REPLICATION MEMBERS` on the primary: a member removed, its node stopped and its directory wiped; a node added back under the next new number; and a removed member's old number offered again, which must be refused |
+| `member` | membership changes | `ALTER DATABASE REPLICATION MEMBERS` on the primary: a member removed, its node stopped and its directory wiped; a node added back under the next new number, and started, as it is too when the statement adding it timed out and the primary lists it as a member after; and a removed member's old number offered again, which must be refused |
 | `restart` | cluster restarts | The whole group stopped by SIGTERM and started again, or restarted one node at a time |
 
 The test ends by healing every fault: partitions and packet faults removed,
