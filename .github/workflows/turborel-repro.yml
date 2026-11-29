@@ -118,7 +118,7 @@ jobs:
               # A Clojure failure is reported in a file of its own.
               report=$(echo "$out" | grep -o '/tmp/clojure-[0-9]*\.edn' | tail -1)
               [ -n "$report" ] && head -60 "$report"
-              result=$(echo "$out" | grep '^{:mode' | tail -1)
+              result=$(echo "$out" | grep '^{.*:mode' | tail -1)
               echo "- \`$result\`" >> "$GITHUB_STEP_SUMMARY"
               [ "$code" -ne 0 ] && status=1
             done
