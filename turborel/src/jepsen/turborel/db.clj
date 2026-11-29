@@ -326,13 +326,15 @@
        ffirst))
 
 (defn clocks
-  "With --faketime, a clock for each node: an offset of up to 30 s either way
-  and a rate within the factor :faketime gives."
+  "With --faketime, a clock for each node, offset by up to --faketime-offset
+  seconds either way and running at a rate within the factor :faketime gives.
+  A factor of 1 runs every clock at the real rate."
   [test]
   (when-let [factor (:faketime test)]
-    (into {} (map (fn [n] [n {:offset (- (rand/long 61) 30)
-                              :rate   (faketime/rand-factor factor)}])
-                  (:nodes test)))))
+    (let [o (long (:faketime-offset test 30))]
+      (into {} (map (fn [n] [n {:offset (if (pos? o) (- (rand/long (inc (* 2 o))) o) 0)
+                                :rate   (if (<= factor 1.0) 1.0 (faketime/rand-factor factor))}])
+                    (:nodes test))))))
 
 (defn listening-ms
   "The time, in ms since the epoch, of the last listening event of this

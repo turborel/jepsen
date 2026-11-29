@@ -289,6 +289,10 @@
    [nil "--faketime FACTOR" "Run each node's turboreld under libfaketime, its clock offset by up to 30 s and running at a rate within FACTOR of the others'."
     :parse-fn parse-double]
 
+   [nil "--faketime-offset SECONDS" "With --faketime, how far either way each node's clock is offset at most."
+    :default  30
+    :parse-fn parse-long]
+
    [nil "--disk-size SIZE" "With disk-full, the size of each node's data file system."
     :default "512m"]
 
