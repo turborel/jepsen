@@ -1,0 +1,39 @@
+# Up to nine Jepsen DB nodes, n1 to n9, on one bridge network. The control
+# node is the machine running this file: it reaches the nodes by their
+# addresses on the network, which the workflow writes to its /etc/hosts.
+#
+#   JEPSEN_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub docker compose up -d n1 n2 n3 n4 n5
+#
+# Nodes are privileged: Jepsen's nemeses change iptables, tc and the clock,
+# signal processes, and lazyfs needs /dev/fuse.
+
+x-node: &node
+  build:
+    context: node
+  image: turborel-jepsen-node:latest
+  privileged: true
+  cap_add:
+    - ALL
+  devices:
+    - /dev/fuse:/dev/fuse
+  security_opt:
+    - apparmor:unconfined
+  volumes:
+    - ${JEPSEN_AUTHORIZED_KEYS:?the control node's SSH public key}:/run/jepsen/authorized_keys:ro
+  networks:
+    - jepsen
+
+services:
+  n1: { <<: *node, hostname: n1, container_name: n1 }
+  n2: { <<: *node, hostname: n2, container_name: n2 }
+  n3: { <<: *node, hostname: n3, container_name: n3 }
+  n4: { <<: *node, hostname: n4, container_name: n4 }
+  n5: { <<: *node, hostname: n5, container_name: n5 }
+  n6: { <<: *node, hostname: n6, container_name: n6 }
+  n7: { <<: *node, hostname: n7, container_name: n7 }
+  n8: { <<: *node, hostname: n8, container_name: n8 }
+  n9: { <<: *node, hostname: n9, container_name: n9 }
+
+networks:
+  jepsen:
+    name: jepsen

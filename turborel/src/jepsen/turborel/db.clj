@@ -1,0 +1,327 @@
+(ns jepsen.turborel.db
+  "Installs, configures, starts, kills, pauses and tears down turboreld on
+  each node, as a replica group (doc/operator/09-replication.md).
+
+  Each node is given, in a configuration file (doc/operator/02-turboreld.md):
+  its own member number, REPLICATION.REPLICA; every member,
+  REPLICATION.MEMBERS; the authority the members verify each other against,
+  REPLICATION.CA; and the certificate it presents, SERVER.TLS_CERTIFICATE and
+  SERVER.TLS_KEY, the same paths on every node. Clients connect over TLS
+  (SERVER.TLS REQUIRED). The group is created by starting every node over an
+  empty directory with `--owner jepsen`, its password read from standard
+  input; later starts of a node over its files are given no --owner.
+
+  The group's members change while the test runs (jepsen.turborel.nemesis's
+  membership faults). This DB keeps the members it believes the group has,
+  and the numbers ever given, in its state atom: a node is started only while
+  it is a member, with the members as they stand, and a number is never given
+  twice."
+  (:require [clojure.string :as str]
+            [clojure.tools.logging :refer [info warn]]
+            [jepsen [control :as c]
+                    [core :as jepsen]
+                    [db :as db]
+                    [faketime :as faketime]
+                    [lazyfs :as lazyfs]
+                    [random :as rand]
+                    [util :as util :refer [meh]]]
+            [jepsen.control.util :as cu]
+            [jepsen.turborel [certs :as certs]
+                             [sql :as sql]]))
+
+(def replication-port 7423)
+
+(def dir         "/opt/turborel")
+(def bin-dir     (str dir "/bin"))
+(def bin         (str bin-dir "/turboreld"))
+(def cli-bin     (str bin-dir "/turborel"))
+(def wrapper     (str dir "/run"))
+(def cert-dir    (str dir "/certs"))
+(def ca-file     (str cert-dir "/ca.pem"))
+(def cert-file   (str cert-dir "/node.pem"))
+(def key-file    (str cert-dir "/node.key"))
+(def config-file (str dir "/turboreld.toml"))
+(def password-file (str dir "/password"))
+
+(def base-dir    "/var/lib/turborel")
+(def data-dir    (str base-dir "/data"))
+(def fill-file   (str base-dir "/jepsen-disk-fill"))
+
+(def log-dir     "/var/log/turborel")
+(def log-file    (str log-dir "/turboreld.log"))
+(def stdout-file (str log-dir "/stdout.log"))
+(def listing-file (str log-dir "/data-listing.txt"))
+(def pid-file    "/var/run/turboreld.pid")
+
+;; Membership state
+
+(defn initial-state
+  "Members 1 to n, in the order of the test's nodes."
+  [nodes]
+  {:members (into (sorted-map) (map-indexed (fn [i n] [n (inc i)]) nodes))
+   :next    (inc (count nodes))
+   :given   (set (range 1 (inc (count nodes))))
+   :removed {}})
+
+(defn members-text
+  "REPLICATION.MEMBERS of a members map {node number}, by number."
+  [members]
+  (->> members
+       (sort-by val)
+       (map (fn [[node n]] (str n "=" node ":" replication-port)))
+       (str/join ",")))
+
+(defn member-number
+  [db node]
+  (get-in @(:state db) [:members node]))
+
+;; Files on the node
+
+(defn config
+  "The configuration file of a node: its settings, read as it starts."
+  [test number members]
+  (str "# Written by the Jepsen suite as the node starts.\n"
+       "[SERVER]\n"
+       "HOST = [\"0.0.0.0\"]\n"
+       "PORT = " sql/client-port "\n"
+       "TLS = \"REQUIRED\"\n"
+       "TLS_CERTIFICATE = \"" cert-file "\"\n"
+       "TLS_KEY = \"" key-file "\"\n"
+       "SHUTDOWN_TIMEOUT_MS = 5_000\n"
+       "IDLE_IN_TRANSACTION_TIMEOUT_MS = 60_000\n"
+       "\n"
+       "[TRANSACTION]\n"
+       "ISOLATION = \"SERIALIZABLE\"\n"
+       "\n"
+       "[LOCKS]\n"
+       "WAIT = " (if (:lock-wait test true) "true" "false") "\n"
+       "TIMEOUT_MS = 5_000\n"
+       "\n"
+       "[REPLICATION]\n"
+       "REPLICA = " number "\n"
+       "MEMBERS = \"" (members-text members) "\"\n"
+       "CA = \"" ca-file "\"\n"
+       "TICK_MS = " (:tick-ms test 100) "\n"))
+
+(defn wrapper-script
+  "The script turboreld is started through: it reads the first user's
+  password from standard input, as `--owner` asks, and runs under libfaketime
+  if the test gives this node a clock of its own."
+  [clock]
+  (str "#!/bin/sh\n"
+       "exec "
+       (when clock
+         (str "faketime -m -f \"" (if (neg? (:offset clock)) "-" "+")
+              (Math/abs (long (:offset clock))) "s x" (float (:rate clock)) "\" "))
+       bin " \"$@\" < " password-file "\n"))
+
+(defn install!
+  [test node]
+  (c/su
+    (c/exec :mkdir :-p bin-dir cert-dir log-dir base-dir)
+    (info "Uploading turboreld from" (:binary test))
+    (c/upload [(:binary test)] bin)
+    (c/exec :chmod "0755" bin)
+    (when-let [cli (:cli-binary test)]
+      (c/upload [cli] cli-bin)
+      (c/exec :chmod "0755" cli-bin))
+    (let [d (:cert-dir test)]
+      (c/upload [(certs/ca-file d)] ca-file)
+      (c/upload [(certs/node-cert-file d node)] cert-file)
+      (c/upload [(certs/node-key-file d node)] key-file))
+    (c/exec :chmod "0600" key-file)
+    (cu/write-file! (str sql/password "\n") password-file)
+    (c/exec :chmod "0600" password-file)
+    (info "turboreld version:" (c/exec bin :--version))))
+
+(defn mount-disk!
+  "With the disk-full fault, the data lives on a tmpfs of its own, so filling
+  it fills no other node's disk nor the host's."
+  [test]
+  (when (:disk-full test)
+    (c/su
+      (when-not (re-find #"tmpfs" (meh (c/exec :findmnt :-n :-o "FSTYPE" base-dir)))
+        (c/exec :mount :-t :tmpfs :-o (str "size=" (:disk-size test "512m"))
+                :tmpfs base-dir)))))
+
+(defn umount-disk!
+  []
+  (c/su (meh (c/exec :umount :-l base-dir))))
+
+;; Processes
+
+(defn running?
+  []
+  (try (c/exec :pgrep :-x "turboreld") true
+       (catch Exception _ false)))
+
+(defn start-node!
+  "Starts turboreld on this node as member number of members. owner? gives
+  `--owner`, which only the group's first start does."
+  [test db node owner?]
+  (let [state  @(:state db)
+        number (get-in state [:members node])]
+    (if-not number
+      (do (info node "is no member of the group; not starting it")
+          :not-member)
+      (c/su
+        (if (running?)
+          :already-running
+          (do
+            (cu/write-file! (config test number (:members state)) config-file)
+            (cu/write-file! (wrapper-script (get-in db [:clocks node])) wrapper)
+            (c/exec :chmod "0755" wrapper)
+            (cu/start-daemon!
+              {:logfile           stdout-file
+               :pidfile           pid-file
+               :chdir             dir
+               :match-executable? false}
+              wrapper
+              :--dir    data-dir
+              :--log    log-file
+              :--config config-file
+              (when owner? [:--owner sql/user]))
+            :started))))))
+
+(defn kill-node!
+  [db]
+  (c/su
+    (cu/grepkill! :kill "turboreld")
+    (meh (c/exec :rm :-f pid-file))
+    (when-let [l (:lazyfs db)]
+      (lazyfs/lose-unfsynced-writes! l))
+    :killed))
+
+(defn stop-node!
+  "Stops turboreld cleanly, by SIGTERM, waiting up to 30 s for it to close
+  the database; then kills it."
+  [db]
+  (c/su
+    (cu/grepkill! :term "turboreld")
+    (loop [i 0]
+      (when (and (running?) (< i 60))
+        (Thread/sleep 500)
+        (recur (inc i))))
+    (when (running?)
+      (warn "turboreld did not stop within 30 s of SIGTERM; killing it")
+      (cu/grepkill! :kill "turboreld"))
+    (meh (c/exec :rm :-f pid-file))
+    :stopped))
+
+(defn await-port!
+  [timeout-ms]
+  (cu/await-tcp-port sql/client-port {:timeout timeout-ms
+                                      :log-interval 10000}))
+
+;; Roles, asked of each node
+
+(defn node-role
+  "The role node gives itself, or nil if it cannot be asked in time."
+  [test node]
+  (try
+    (let [conn (sql/open! (assoc test :connect-timeout 2 :socket-timeout 3000)
+                          (sql/node-url test node))]
+      (try (.setAutoCommit conn true)
+           (sql/role conn)
+           (finally (sql/close! conn))))
+    (catch Exception _ nil)))
+
+(defn roles
+  "A map of each member node to the role it gives itself, asked in parallel."
+  [test db]
+  (let [nodes (keys (:members @(:state db)))
+        fs    (into {} (map (fn [n] [n (future (node-role test n))]) nodes))]
+    (into {} (map (fn [[n f]] [n (deref f 6000 nil)]) fs))))
+
+(defn primary
+  "The node the group's primary is on, as the nodes say, or nil."
+  [test db]
+  (->> (roles test db)
+       (filter (fn [[_ r]] (= "PRIMARY" (:role r))))
+       (sort-by (fn [[_ r]] (- (or (:view r) 0))))
+       ffirst))
+
+(defn clocks
+  "With --faketime, a clock for each node: an offset of up to 30 s either way
+  and a rate within the factor :faketime gives."
+  [test]
+  (when-let [factor (:faketime test)]
+    (into {} (map (fn [n] [n {:offset (- (rand/long 61) 30)
+                              :rate   (faketime/rand-factor factor)}])
+                  (:nodes test)))))
+
+(defrecord TurborelDB [state clocks lazyfs]
+  db/DB
+  (setup! [db test node]
+    (when (= node (first (:nodes test)))
+      (certs/generate! (:cert-dir test) (:nodes test)))
+    (jepsen/synchronize test)
+    (install! test node)
+    (mount-disk! test)
+    (when lazyfs
+      (lazyfs/install!)
+      (lazyfs/mount! lazyfs))
+    (c/su (c/exec :mkdir :-p data-dir))
+    (start-node! test db node true)
+    (await-port! 120000)
+    (jepsen/synchronize test)
+    (when (= node (first (:nodes test)))
+      (info "Waiting for the group to elect a primary and make its first user")
+      (sql/with-admin-conn test 180000
+        (fn [conn] (sql/query conn "VALUES 1")))
+      (info "The group serves; roles:" (roles test db)))
+    (jepsen/synchronize test))
+
+  (teardown! [db test node]
+    (c/su
+      (meh (cu/grepkill! :kill "turboreld"))
+      (meh (c/exec :rm :-f pid-file))
+      (when lazyfs (meh (lazyfs/umount! lazyfs)))
+      (meh (c/exec :rm :-f fill-file))
+      (umount-disk!)
+      (c/exec :rm :-rf base-dir log-dir)
+      (c/exec :mkdir :-p log-dir)))
+
+  db/LogFiles
+  (log-files [db test node]
+    (c/su
+      (meh (c/exec :ls :-laR base-dir :> listing-file))
+      (meh (c/exec :du :-sh data-dir :>> listing-file)))
+    (merge {log-file     "turboreld.log"
+            stdout-file  "stdout.log"
+            listing-file "data-listing.txt"
+            config-file  "turboreld.toml"}
+           (when lazyfs
+             {(:log-file lazyfs) "lazyfs.log"})))
+
+  db/Kill
+  (start! [db test node]
+    (start-node! test db node false))
+
+  (kill! [db test node]
+    (kill-node! db))
+
+  db/Pause
+  (pause! [db test node]
+    (c/su (cu/grepkill! :stop "turboreld"))
+    :paused)
+
+  (resume! [db test node]
+    (c/su (cu/grepkill! :cont "turboreld"))
+    :resumed)
+
+  db/Primary
+  (setup-primary! [db test node])
+
+  (primaries [db test]
+    (if-let [p (primary test db)] [p] [])))
+
+(defn db
+  "A Turborel DB for a test of these nodes."
+  [opts]
+  (map->TurborelDB
+    {:state  (atom (initial-state (:nodes opts)))
+     :clocks (clocks opts)
+     :lazyfs (when (:lazyfs opts)
+               (lazyfs/lazyfs {:dir data-dir
+                               :lazyfs-dir (str base-dir "/lazyfs")}))}))

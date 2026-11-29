@@ -1,0 +1,362 @@
+# The Jepsen tests of Turborel (turborel/). Each test job brings up DB nodes
+# as containers on the runner, which is the control node, runs one workload
+# under one set of faults, uploads its store, and fails if the checker finds
+# the history invalid or cannot tell. See turborel/README.md.
+name: turborel
+
+on:
+  workflow_dispatch:
+    inputs:
+      workload:
+        description: "Workload, or all for every workload under the nemesis below"
+        type: string
+        default: append
+      nemesis:
+        description: "Faults, comma-separated (standard, all, none, or names; see turborel/README.md)"
+        type: string
+        default: partition,kill
+      time_limit:
+        description: "Seconds of operations under faults"
+        type: number
+        default: 300
+      nodes:
+        description: "DB nodes"
+        type: choice
+        options: ["3", "5", "7", "9"]
+        default: "5"
+      concurrency:
+        description: "Clients (a number, or a number with n to multiply by the nodes)"
+        type: string
+        default: 2n
+      extra:
+        description: "Further options for lein run test"
+        type: string
+        default: ""
+      image:
+        description: "The turboreld image to take the binaries from"
+        type: string
+        default: ghcr.io/turborel/turborel:nightly
+      driver_ref:
+        description: "The turborel-java commit, branch or tag to build the JDBC driver from"
+        type: string
+        default: main
+  schedule:
+    - cron: "17 2 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "turborel/**"
+      - ".github/workflows/turborel.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turborel-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  IMAGE: ${{ inputs.image || 'ghcr.io/turborel/turborel:nightly' }}
+  DRIVER_REF: ${{ inputs.driver_ref || 'main' }}
+  LEIN_VERSION: "2.11.2"
+  LEIN_SCRIPT_SHA256: f83e3de252cb09d301f18f1912acffa807b54c1c9a96772ae63847a946032bd4
+  LEIN_JAR_SHA256: 7d31ae23ae769e927438b0cd55d15a93e7dabab09fd4fc15877979161e108774
+
+jobs:
+  build:
+    name: Build the driver, take the server, check the suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tests to run
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          WORKLOAD: ${{ inputs.workload }}
+          NEMESIS: ${{ inputs.nemesis }}
+          TIME_LIMIT: ${{ inputs.time_limit }}
+          NODES: ${{ inputs.nodes }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          EXTRA: ${{ inputs.extra }}
+        run: |
+          case "$EVENT" in
+            schedule) matrix=$(jq -c . turborel/ci/nightly.json) ;;
+            push)     matrix=$(jq -c . turborel/ci/push.json) ;;
+            *)
+              if [ "$WORKLOAD" = all ]; then
+                workloads=$(jq -c . turborel/ci/workloads.json)
+              else
+                workloads=$(jq -cn --arg w "$WORKLOAD" '[$w]')
+              fi
+              matrix=$(jq -cn --argjson ws "$workloads" --arg n "$NEMESIS" \
+                --argjson t "$TIME_LIMIT" --argjson nodes "$NODES" \
+                --arg c "$CONCURRENCY" --arg e "$EXTRA" \
+                '[$ws[] | {id: (. + "-" + ($n | gsub("[^a-z0-9-]"; "-"))),
+                           workload: ., nemesis: $n, time_limit: $t,
+                           nodes: $nodes, concurrency: $c, extra: $e}]') ;;
+          esac
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix" | jq .
+
+      - name: JDK 17, which compiles the driver
+        id: jdk17
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: JDK 21, which runs Jepsen
+        id: jdk21
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      - name: turborel-java, checked out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: turborel/turborel-java
+          ref: ${{ env.DRIVER_REF }}
+          path: turborel-java
+          persist-credentials: false
+      - name: The JDBC driver's jar
+        working-directory: turborel-java
+        run: >-
+          ./gradlew jar --no-configuration-cache
+          "-Dorg.gradle.java.installations.paths=${{ steps.jdk17.outputs.path }},${{ steps.jdk21.outputs.path }}"
+
+      - name: turboreld and turborel, taken from the image
+        run: |
+          docker pull "$IMAGE"
+          mkdir -p dist
+          id=$(docker create "$IMAGE")
+          docker cp "$id:/usr/local/bin/turboreld" dist/turboreld
+          docker cp "$id:/usr/local/bin/turborel" dist/turborel
+          docker rm "$id"
+          cp turborel-java/build/libs/turborel-jdbc-0.0.0.jar dist/
+          {
+            echo "image: $IMAGE"
+            echo "image digest: $(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+            echo "turboreld: $(dist/turboreld --version)"
+            echo "turborel-java: $(git -C turborel-java rev-parse HEAD) ($DRIVER_REF)"
+            echo "suite: $GITHUB_SHA"
+          } | tee dist/versions.txt
+
+      - name: Leiningen
+        run: |
+          mkdir -p "$HOME/.local/bin" "$HOME/.lein/self-installs"
+          curl -fsSL -o "$HOME/.local/bin/lein" \
+            "https://codeberg.org/leiningen/leiningen/raw/tag/$LEIN_VERSION/bin/lein"
+          curl -fsSL -o "$HOME/.lein/self-installs/leiningen-$LEIN_VERSION-standalone.jar" \
+            "https://github.com/technomancy/leiningen/releases/download/$LEIN_VERSION/leiningen-$LEIN_VERSION-standalone.jar"
+          echo "$LEIN_SCRIPT_SHA256  $HOME/.local/bin/lein" | sha256sum -c -
+          echo "$LEIN_JAR_SHA256  $HOME/.lein/self-installs/leiningen-$LEIN_VERSION-standalone.jar" | sha256sum -c -
+          chmod 0755 "$HOME/.local/bin/lein"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ hashFiles('turborel/project.clj') }}
+          restore-keys: m2-
+      - name: The driver in the local Maven repository
+        run: >-
+          mvn -q install:install-file -Dfile=dist/turborel-jdbc-0.0.0.jar
+          -DgroupId=com.turborel -DartifactId=turborel-jdbc -Dversion=0.0.0 -Dpackaging=jar
+      - name: The suite compiles and its unit tests pass
+        working-directory: turborel
+        run: |
+          lein check
+          lein test
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+
+  test:
+    name: ${{ matrix.id }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: dist
+          path: dist
+      - name: Leiningen, gnuplot and Graphviz
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends gnuplot-nox graphviz
+          mkdir -p "$HOME/.local/bin" "$HOME/.lein/self-installs"
+          curl -fsSL -o "$HOME/.local/bin/lein" \
+            "https://codeberg.org/leiningen/leiningen/raw/tag/$LEIN_VERSION/bin/lein"
+          curl -fsSL -o "$HOME/.lein/self-installs/leiningen-$LEIN_VERSION-standalone.jar" \
+            "https://github.com/technomancy/leiningen/releases/download/$LEIN_VERSION/leiningen-$LEIN_VERSION-standalone.jar"
+          echo "$LEIN_SCRIPT_SHA256  $HOME/.local/bin/lein" | sha256sum -c -
+          echo "$LEIN_JAR_SHA256  $HOME/.lein/self-installs/leiningen-$LEIN_VERSION-standalone.jar" | sha256sum -c -
+          chmod 0755 "$HOME/.local/bin/lein" dist/turboreld dist/turborel
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ hashFiles('turborel/project.clj') }}
+          restore-keys: m2-
+      - name: The driver in the local Maven repository, and the suite's dependencies
+        run: |
+          mvn -q install:install-file -Dfile=dist/turborel-jdbc-0.0.0.jar \
+            -DgroupId=com.turborel -DartifactId=turborel-jdbc -Dversion=0.0.0 -Dpackaging=jar
+          cd turborel && lein deps
+
+      - name: The DB nodes
+        env:
+          NODES: ${{ matrix.nodes }}
+        run: |
+          mkdir -p "$HOME/.ssh" && chmod 0700 "$HOME/.ssh"
+          ssh-keygen -q -t rsa -b 4096 -m PEM -N "" -f "$HOME/.ssh/jepsen"
+          export JEPSEN_AUTHORIZED_KEYS="$HOME/.ssh/jepsen.pub"
+          names=$(seq -f 'n%g' 1 "$NODES" | tr '\n' ' ')
+          docker compose -f turborel/docker/compose.yml build
+          docker compose -f turborel/docker/compose.yml up -d $names
+          for n in $names; do
+            ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$n")
+            echo "$ip $n" | sudo tee -a /etc/hosts
+          done
+          for n in $names; do
+            for i in $(seq 1 60); do
+              ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=2 \
+                -i "$HOME/.ssh/jepsen" "root@$n" true 2>/dev/null && break
+              sleep 1
+            done
+            ssh -o BatchMode=yes -o StrictHostKeyChecking=no -i "$HOME/.ssh/jepsen" "root@$n" uname -a
+          done
+          echo "JEPSEN_NODES=$(echo $names | tr ' ' ',')" >> "$GITHUB_ENV"
+
+      - name: lein run test
+        id: run
+        working-directory: turborel
+        env:
+          WORKLOAD: ${{ matrix.workload }}
+          NEMESIS: ${{ matrix.nemesis }}
+          TIME_LIMIT: ${{ matrix.time_limit }}
+          CONCURRENCY: ${{ matrix.concurrency }}
+          EXTRA: ${{ matrix.extra }}
+        run: |
+          set +e
+          # EXTRA is split into words on purpose: it holds further options.
+          lein run test \
+            --workload "$WORKLOAD" --nemesis "$NEMESIS" \
+            --time-limit "$TIME_LIMIT" --concurrency "$CONCURRENCY" \
+            --nodes "$JEPSEN_NODES" --username root \
+            --ssh-private-key "$HOME/.ssh/jepsen" \
+            --binary "$GITHUB_WORKSPACE/dist/turboreld" \
+            --cli-binary "$GITHUB_WORKSPACE/dist/turborel" \
+            $EXTRA 2>&1 | tee jepsen-run.log
+          code=${PIPESTATUS[0]}
+          echo "exit=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: The results
+        if: always()
+        id: results
+        working-directory: turborel
+        env:
+          ID: ${{ matrix.id }}
+          WORKLOAD: ${{ matrix.workload }}
+          NEMESIS: ${{ matrix.nemesis }}
+          CODE: ${{ steps.run.outputs.exit }}
+        run: |
+          mkdir -p store
+          find store -type l -delete
+          cp jepsen-run.log store/ 2>/dev/null || true
+          cp ../dist/versions.txt store/
+          case "$CODE" in
+            0) verdict=valid ;;
+            1) verdict=invalid ;;
+            2) verdict=unknown ;;
+            *) verdict="crashed ($CODE)" ;;
+          esac
+          results=$(find store -name results.edn | head -1)
+          anomalies=""
+          if [ -n "$results" ]; then
+            anomalies=$(grep -oE ':(G[0-9a-z-]+|lost-update|dirty-update|incompatible-order|duplicate-elements|cycle-search-timeout|internal|future-read|wrong-total|negative-value|lost|unexpected|duplicated)' "$results" | sort -u | tr '\n' ' ')
+          fi
+          jq -n --arg id "$ID" --arg w "$WORKLOAD" --arg n "$NEMESIS" \
+            --arg v "$verdict" --arg a "$anomalies" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{id: $id, workload: $w, nemesis: $n, verdict: $v, anomalies: $a, run: $run}' \
+            > "summary-$ID.json"
+          cat "summary-$ID.json"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $ID: $verdict"
+            echo
+            echo "workload \`$WORKLOAD\`, nemesis \`$NEMESIS\`"
+            [ -n "$anomalies" ] && echo && echo "anomalies: \`$anomalies\`"
+            echo
+            echo '```'
+            cat ../dist/versions.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: The store
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-${{ matrix.id }}
+          path: turborel/store/
+          retention-days: 30
+      - name: The verdict
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: summary-${{ matrix.id }}
+          path: turborel/summary-${{ matrix.id }}.json
+          retention-days: 30
+      - name: Fail unless the history is valid
+        if: always()
+        env:
+          VERDICT: ${{ steps.results.outputs.verdict }}
+        run: test "$VERDICT" = valid
+
+  summary:
+    name: Summary
+    needs: test
+    if: always() && needs.test.result != 'skipped'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: summary-*
+          merge-multiple: true
+          path: summaries
+      - name: The table
+        run: |
+          {
+            echo "## Turborel Jepsen results"
+            echo
+            echo "| Test | Workload | Nemesis | Verdict | Anomalies |"
+            echo "|---|---|---|---|---|"
+            jq -r -s 'sort_by(.id)[] | "| \(.id) | \(.workload) | `\(.nemesis)` | \(.verdict) | \(.anomalies) |"' summaries/*.json
+            echo
+            echo "Each test's store is the artifact store-<test> of [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+          } >> "$GITHUB_STEP_SUMMARY"
