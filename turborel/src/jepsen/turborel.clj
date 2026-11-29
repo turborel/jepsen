@@ -18,7 +18,8 @@
             [jepsen.os.debian :as debian]
             [jepsen.turborel [db :as db]
                              [isolation :as isolation]
-                             [nemesis :as nemesis]]
+                             [nemesis :as nemesis]
+                             [verdict :as verdict]]
             [jepsen.turborel.workload [append :as append]
                                       [bank :as bank]
                                       [close :as close]
@@ -158,7 +159,8 @@
             :nemesis   (:nemesis pkg)
             :generator (generator opts workload pkg)
             :pure-generators true
-            :checker   (checker/compose
+            :checker   (verdict/checker
+                         (checker/compose
                          (cond-> {:workload   (:checker workload)
                                   :perf       (checker/perf {:nemeses (:perf pkg)})
                                   :clock      (checker/clock-plot)
@@ -171,7 +173,7 @@
                            (assoc :members (nemesis/member-checker))
 
                            (:final-generator workload)
-                           (assoc :recovery (recovery-checker))))})))
+                           (assoc :recovery (recovery-checker)))))})))
 
 (def cli-opts
   "Options beyond Jepsen's own."

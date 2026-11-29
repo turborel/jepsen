@@ -40,24 +40,24 @@ these guarantees:
 
 ### Workloads
 
-| Workload | What it checks |
-|---|---|
-| `append` | Elle's list-append (`jepsen.tests.cycle.append`): transactions of appends to and reads of lists kept as text in rows of several tables. Checked as strict serializable at SERIALIZABLE, snapshot isolation at REPEATABLE READ, read committed at READ COMMITTED; the stronger models are checked too, expected to break. Each model is its own Elle run, in `elle-<model>/`. |
-| `wr` | Elle's rw-register (`jepsen.tests.cycle.wr`): transactions of writes and reads of registers, checked under the same models. |
-| `bank` | Transfers between eight accounts whose total must never change, nor any balance go negative (`jepsen.tests.bank`). Half the transfers check the balance first; the others rely on the table's `CHECK (BALANCE >= 0)` to refuse an overdraft. Read-only transactions read the accounts by one SELECT, whose totals must hold at every level, or one SELECT each, whose totals READ COMMITTED may see torn (expected there). |
-| `register` | Single-key registers read, written and compare-and-set, checked linearizable by Knossos on independent keys (`jepsen.tests.linearizable-register`). The concurrency must be a multiple of twice the nodes. |
-| `set` | Inserts of unique integers, then one final read: every acknowledged insert must be there, and nothing never inserted (`jepsen.checker/set`). |
-| `set-full` | Inserts and reads all through the run, checked by `jepsen.checker/set-full` as linearizable: no element lost, none read late once known. |
-| `counter` | Increments of one row's counter and reads, each read within the bounds the increments acknowledged and attempted allow (`jepsen.checker/counter`). |
-| `long-fork` | Single-row inserts and reads of groups of rows, which must agree on one order of the inserts (`jepsen.tests.long-fork`); expected to break at READ COMMITTED, which reads each row in its own statement's snapshot. |
-| `monotonic` | Counters incremented by read-then-write transactions, and read: no two increments write one value (a lost update, checked on its own; expected at READ COMMITTED), no process sees a key go down, and no operation sees a key lower than one that completed before it began. |
-| `g2` | Adya's G2 through predicates (`jepsen.tests.adya`), outside what Elle checks: two transactions per key each read two empty tables by `WHERE K = ? AND MOD(V, 3) = 0` and insert a first row only if both are empty; at most one may commit. Expected to break below SERIALIZABLE. |
-| `dirty` | Aborted and intermediate reads (G1a, G1b): values written by transactions rolled back on purpose, and values overwritten within one transaction, must never be read. |
-| `ids` | Sequence values (`NEXT VALUE FOR`) and identity values (`GENERATED ALWAYS AS IDENTITY`, read through `FINAL TABLE`): none acknowledged twice, none lost from the final read. |
-| `internal` | A transaction reads its own writes: a value written, then read; updated, then read again; then found by a predicate. |
-| `users` | Users and grants, kept in the catalog: `CREATE USER` and `GRANT` on the primary; each node asked, by its own address, for the users it knows (`INFORMATION_SCHEMA.USERS`); logins to each node as the users made. At the end every node must list, and take a login of, every user whose `CREATE USER` was acknowledged, and a primary must never forget a user it listed. A backup opened again recovers from its last checkpoint and catches up from the group, so for a while it lists fewer users and refuses their logins: counted, not failed. |
-| `close` | A transaction whose statement failed with TB911 (a lock wait past its session's 200 ms `LOCKS.TIMEOUT_MS`), then closed, with or without a ROLLBACK that fails first: its insert must never be committed. |
-| `replica-reads` | Reads on each client's own node, a backup as a rule. With `REPLICATION.READ_AFTER` set to the position of the client's last acknowledged write (`commitPosition`), a read must see that write; without it, a session's reads of a key must never go backwards. |
+| Workload | Key | What it checks |
+|---|---|---|
+| List-append transactions (Elle) | `append` | Elle's list-append (`jepsen.tests.cycle.append`): transactions of appends to and reads of lists kept as text in rows of several tables. Checked as strict serializable at SERIALIZABLE, snapshot isolation at REPEATABLE READ, read committed at READ COMMITTED; the stronger models are checked too, expected to break. Each model is its own Elle run, in `elle-<model>/`. |
+| Read-write register transactions (Elle) | `wr` | Elle's rw-register (`jepsen.tests.cycle.wr`): transactions of writes and reads of registers, checked under the same models. |
+| Bank: total balance stays constant | `bank` | Transfers between eight accounts whose total must never change, nor any balance go negative (`jepsen.tests.bank`). Half the transfers check the balance first; the others rely on the table's `CHECK (BALANCE >= 0)` to refuse an overdraft. Read-only transactions read the accounts by one SELECT, whose totals must hold at every level, or one SELECT each, whose totals READ COMMITTED may see torn (expected there). |
+| Linearizable register (Knossos) | `register` | Single-key registers read, written and compare-and-set, checked linearizable by Knossos on independent keys (`jepsen.tests.linearizable-register`). The concurrency must be a multiple of twice the nodes. |
+| Set: no acknowledged insert lost | `set` | Inserts of unique integers, then one final read: every acknowledged insert must be there, and nothing never inserted (`jepsen.checker/set`). |
+| Set: inserts visible at once and never lost | `set-full` | Inserts and reads all through the run, checked by `jepsen.checker/set-full` as linearizable: no element lost, none read late once known. |
+| Counter stays within its bounds | `counter` | Increments of one row's counter and reads, each read within the bounds the increments acknowledged and attempted allow (`jepsen.checker/counter`). |
+| Reads agree on one order of inserts (long fork) | `long-fork` | Single-row inserts and reads of groups of rows, which must agree on one order of the inserts (`jepsen.tests.long-fork`); expected to break at READ COMMITTED, which reads each row in its own statement's snapshot. |
+| Reads never go back in time; no lost updates (monotonic) | `monotonic` | Counters incremented by read-then-write transactions, and read: no two increments write one value (a lost update, checked on its own; expected at READ COMMITTED), no process sees a key go down, and no operation sees a key lower than one that completed before it began. |
+| Write skew over predicates (G2) | `g2` | Adya's G2 through predicates (`jepsen.tests.adya`), outside what Elle checks: two transactions per key each read two empty tables by `WHERE K = ? AND MOD(V, 3) = 0` and insert a first row only if both are empty; at most one may commit. Expected to break below SERIALIZABLE. |
+| No aborted or intermediate reads (G1a, G1b) | `dirty` | Aborted and intermediate reads (G1a, G1b): values written by transactions rolled back on purpose, and values overwritten within one transaction, must never be read. |
+| Generated IDs never repeat | `ids` | Sequence values (`NEXT VALUE FOR`) and identity values (`GENERATED ALWAYS AS IDENTITY`, read through `FINAL TABLE`): none acknowledged twice, none lost from the final read. |
+| A transaction reads its own writes | `internal` | A transaction reads its own writes: a value written, then read; updated, then read again; then found by a predicate. |
+| Users and grants survive crashes | `users` | Users and grants, kept in the catalog: `CREATE USER` and `GRANT` on the primary; each node asked, by its own address, for the users it knows (`INFORMATION_SCHEMA.USERS`); logins to each node as the users made. At the end every node must list, and take a login of, every user whose `CREATE USER` was acknowledged, and a primary must never forget a user it listed. A backup opened again recovers from its last checkpoint and catches up from the group, so for a while it lists fewer users and refuses their logins: counted, not failed. |
+| Closed connection never commits | `close` | A transaction whose statement failed with TB911 (a lock wait past its session's 200 ms `LOCKS.TIMEOUT_MS`), then closed, with or without a ROLLBACK that fails first: its insert must never be committed. |
+| Backup reads after a commit's position see it | `replica-reads` | Reads on each client's own node, a backup as a rule. With `REPLICATION.READ_AFTER` set to the position of the client's last acknowledged write (`commitPosition`), a read must see that write; without it, a session's reads of a key must never go backwards. |
 
 `append` and `wr` take `--key-count`, `--min-txn-length`,
 `--max-txn-length`, `--max-writes-per-key`, `--table-count` and
@@ -68,24 +68,24 @@ these guarantees:
 `--nemesis` takes fault names, comma-separated, or the sets `standard`
 (`partition,kill,pause`), `all` and `none`.
 
-| Fault | What it does |
-|---|---|
-| `partition` | Network partitions of every shape below, by iptables: one node alone, a majority and a minority, a third, overlapping majorities in a ring, a bridge node, the primary alone, and one-way |
-| `partition-primary` | The primary alone |
-| `partition-ring` | Overlapping majorities, and a bridge node joining two halves |
-| `partition-one-way` | One node hears none of some others, which still hear it |
-| `flap` | Bursts of partitions started and healed every second |
-| `kill` | SIGKILL of turboreld on one node, the primary, a majority or every node, then a restart |
-| `kill-primary` | SIGKILL of the primary |
-| `lazyfs` | The data directory on [lazyfs](https://github.com/dsrhaslab/lazyfs); a kill also loses every write the node had not fsynced |
-| `pause` | SIGSTOP of one node, the primary or a majority, then SIGCONT |
-| `pause-primary` | SIGSTOP of the primary |
-| `clock` | Clocks bumped, strobed and reset (`jepsen.nemesis.time`) |
-| `packet` | Latency, loss, duplication and reordering of packets (tc netem) |
-| `file-corruption` | Bits flipped in one node's data files, and its log's files truncated |
-| `disk-full` | The data's file system, a tmpfs of `--disk-size` on each node, filled on one node, the primary or a minority, then freed |
-| `member` | `ALTER DATABASE REPLICATION MEMBERS` on the primary: a member removed, its node stopped and its directory wiped; a node added back under the next new number; and a removed member's old number offered again, which must be refused |
-| `restart` | The whole group stopped by SIGTERM and started again, or restarted one node at a time |
+| Fault | In job names | What it does |
+|---|---|---|
+| `partition` | partitions | Network partitions of every shape below, by iptables: one node alone, a majority and a minority, a third, overlapping majorities in a ring, a bridge node, the primary alone, and one-way |
+| `partition-primary` | primary isolated | The primary alone |
+| `partition-ring` | ring and bridge partitions | Overlapping majorities, and a bridge node joining two halves |
+| `partition-one-way` | one-way partitions | One node hears none of some others, which still hear it |
+| `flap` | flapping partitions | Bursts of partitions started and healed every second |
+| `kill` | kills | SIGKILL of turboreld on one node, the primary, a majority or every node, then a restart |
+| `kill-primary` | primary killed | SIGKILL of the primary |
+| `lazyfs` | kills + lost un-fsynced writes | The data directory on [lazyfs](https://github.com/dsrhaslab/lazyfs); a kill also loses every write the node had not fsynced |
+| `pause` | pauses | SIGSTOP of one node, the primary or a majority, then SIGCONT |
+| `pause-primary` | primary paused | SIGSTOP of the primary |
+| `clock` | clock jumps | Clocks bumped, strobed and reset (`jepsen.nemesis.time`) |
+| `packet` | slow, lost and reordered packets | Latency, loss, duplication and reordering of packets (tc netem) |
+| `file-corruption` | file corruption | Bits flipped in one node's data files, and its log's files truncated |
+| `disk-full` | full disk | The data's file system, a tmpfs of `--disk-size` on each node, filled on one node, the primary or a minority, then freed |
+| `member` | membership changes | `ALTER DATABASE REPLICATION MEMBERS` on the primary: a member removed, its node stopped and its directory wiped; a node added back under the next new number; and a removed member's old number offered again, which must be refused |
+| `restart` | cluster restarts | The whole group stopped by SIGTERM and started again, or restarted one node at a time |
 
 The test ends by healing every fault: partitions and packet faults removed,
 clocks reset, paused nodes resumed, disks freed, every member started. After
@@ -123,7 +123,11 @@ suite and runs its unit tests. Each `test` job then starts the DB nodes as
 privileged containers of [docker/node](docker/node/Dockerfile) on the
 runner, which is the control node, and runs one test. A test job fails when
 Jepsen finds the history invalid, cannot tell (`:valid? :unknown`), or
-crashes.
+crashes. Each test job is named for what it checks, its isolation level and
+its faults, in the words of the tables here (from
+[ci/labels.json](ci/labels.json)), as "List-append transactions (Elle) ·
+SERIALIZABLE · partitions + kills"; its short key, as
+`append-ser-partition-kill`, names its artifacts.
 
 ## Reading the results
 
@@ -131,7 +135,11 @@ Each test job uploads its store as the artifact `store-<test>`, one archive,
 `store.tar.gz` (Jepsen names a test's directory by its start time, whose
 colons an artifact's paths may not hold), and its verdict as
 `summary-<test>`; the `Summary` job tabulates the verdicts and the
-anomalies found in the run's summary page. In the store, under
+anomalies found in the run's summary page: one row a test, with what it
+checks, its result (valid, invalid, unknown with the check that could not
+decide, or crashed with its first error), the anomalies found in plain words,
+those its isolation level allows, and links to its job and its store. Each
+store also holds `verdict.json`, the result the table is made from. In the store, under
 `turborel <workload> <faults>/<time>/`:
 
 | File | What it holds |

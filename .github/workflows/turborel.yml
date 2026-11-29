@@ -71,7 +71,7 @@ env:
 
 jobs:
   build:
-    name: Build the driver, take the server, check the suite
+    name: "Setup: build the JDBC driver, pull the server image, compile the suite"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -119,6 +119,15 @@ jobs:
                      nodes: $nodes, concurrency: $c, extra: $e}]')
               fi ;;
           esac
+          # Each test's name says, in plain words, what it checks, at which
+          # level, under which faults (ci/labels.json); its id stays the
+          # short key of its artifacts.
+          matrix=$(jq -c --slurpfile l turborel/ci/labels.json '
+            map(. + {name: (($l[0].workloads[.workload] // .workload) + " · "
+                            + ($l[0].isolation[.isolation] // .isolation) + " · "
+                            + (.nemesis | split(",") | map($l[0].faults[.] // .) | join(" + "))
+                            + (if .nodes != 5 then " · \(.nodes) nodes" else "" end)
+                            + (if (.extra // "") != "" then " · " + .extra else "" end))})' <<< "$matrix")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "$matrix" | jq .
 
@@ -201,7 +210,7 @@ jobs:
           retention-days: 7
 
   test:
-    name: ${{ matrix.id }}
+    name: ${{ matrix.name }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -295,63 +304,82 @@ jobs:
           echo "exit=$code" >> "$GITHUB_OUTPUT"
           exit 0
 
-      - name: The results
+      - name: The store
         if: always()
-        id: results
+        id: store
         working-directory: turborel
-        env:
-          ID: ${{ matrix.id }}
-          WORKLOAD: ${{ matrix.workload }}
-          NEMESIS: ${{ matrix.nemesis }}
-          ISOLATION: ${{ matrix.isolation }}
-          CODE: ${{ steps.run.outputs.exit }}
         run: |
           mkdir -p store
           find store -type l -delete
           cp jepsen-run.log store/ 2>/dev/null || true
           cp ../dist/versions.txt store/
-          case "$CODE" in
-            0) verdict=valid ;;
-            1) verdict=invalid ;;
-            2) verdict=unknown ;;
-            *) verdict="crashed ($CODE)" ;;
-          esac
-          results=$(find store -name results.edn | head -1)
-          anomalies=""
-          if [ -n "$results" ]; then
-            anomalies=$(grep -oE ':(G[0-9a-z-]+|lost-update|dirty-update|incompatible-order|duplicate-elements|cycle-search-timeout|internal|future-read|wrong-total|negative-value|lost|unexpected|duplicated)' "$results" | sort -u | tr '\n' ' ')
-          fi
-          seed=$(grep -oE 'Seed: [0-9]+' jepsen-run.log | head -1 | cut -d' ' -f2)
-          jq -n --arg id "$ID" --arg w "$WORKLOAD" --arg n "$NEMESIS" --arg i "$ISOLATION" \
-            --arg v "$verdict" --arg a "$anomalies" --arg s "$seed" \
-            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            '{id: $id, workload: $w, isolation: $i, nemesis: $n, verdict: $v,
-              anomalies: $a, seed: $s, run: $run}' \
-            > "summary-$ID.json"
-          cat "summary-$ID.json"
           # Jepsen names a test's directory by its start time, colons and
           # all, which an artifact's paths may not hold: the store goes up
           # as one archive.
           tar -czf store.tar.gz store
-          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
-          {
-            echo "### $ID: $verdict"
-            echo
-            echo "workload \`$WORKLOAD\`, isolation \`$ISOLATION\`, nemesis \`$NEMESIS\`, seed \`$seed\` (replay with \`--seed $seed\`)"
-            [ -n "$anomalies" ] && echo && echo "anomalies: \`$anomalies\`"
-            echo
-            echo '```'
-            cat ../dist/versions.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: The store
+      - name: The store, uploaded
         if: always()
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: store-${{ matrix.id }}
           path: turborel/store.tar.gz
           retention-days: 30
+
       - name: The verdict
+        if: always()
+        id: results
+        working-directory: turborel
+        env:
+          ID: ${{ matrix.id }}
+          NAME: ${{ matrix.name }}
+          WORKLOAD: ${{ matrix.workload }}
+          NEMESIS: ${{ matrix.nemesis }}
+          ISOLATION: ${{ matrix.isolation }}
+          CODE: ${{ steps.run.outputs.exit }}
+          STORE_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          verdict_file=$(find store -name verdict.json | head -1)
+          [ -n "$verdict_file" ] || verdict_file=/dev/null
+          case "$CODE" in
+            0) verdict=valid ;;
+            1) verdict=invalid ;;
+            2) verdict=unknown ;;
+            *) verdict=crashed ;;
+          esac
+          seed=$(grep -oE 'Seed: [0-9]+' jepsen-run.log 2>/dev/null | head -1 | cut -d' ' -f2)
+          why=""
+          if [ "$verdict" = crashed ]; then
+            why=$(grep -m1 -A1 "Oh jeez" jepsen-run.log 2>/dev/null | tail -1 | cut -c1-200)
+          fi
+          jq -n --arg id "$ID" --arg name "$NAME" --arg w "$WORKLOAD" --arg n "$NEMESIS" \
+            --arg i "$ISOLATION" --arg v "$verdict" --arg s "$seed" --arg why "$why" \
+            --arg store "$STORE_URL" \
+            --slurpfile l ci/labels.json --slurpfile r "$verdict_file" '
+            ($r[0] // {}) as $r | $l[0].anomalies as $a |
+            def plain: map($a[.] // .) | unique;
+            {id: $id, name: $name, workload: $w, isolation: $i, nemesis: $n,
+             verdict: $v, seed: $s, store: $store,
+             why: (if $v == "unknown" then ([$r.unknown[]?.check] | join(", ")) else $why end),
+             anomalies: ([$r.failed[]?.found[]] | plain | join("; ")),
+             failed: [$r.failed[]?.check],
+             expected: ([$r.expected[]?.found[]] | plain | join("; "))}' > "summary-$ID.json"
+          cat "summary-$ID.json"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $NAME: $verdict"
+            echo
+            jq -r '"- Anomalies: \(if .anomalies == "" then "none" else .anomalies end)",
+                   "- Broken checks: \(if .failed == [] then "none" else (.failed | join(", ")) end)",
+                   "- Allowed at this level, and found: \(if .expected == "" then "none" else .expected end)",
+                   "- Seed: `\(.seed)` (replay with `--seed \(.seed)`)",
+                   "- [Store](\(.store)) (`store-\(.id)`)"' "summary-$ID.json"
+            echo
+            echo '```'
+            cat ../dist/versions.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: The verdict, uploaded
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -365,10 +393,12 @@ jobs:
         run: test "$VERDICT" = valid
 
   summary:
-    name: Summary
+    name: "Summary: every test's verdict"
     needs: test
     if: always() && needs.test.result != 'skipped'
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -376,13 +406,22 @@ jobs:
           merge-multiple: true
           path: summaries
       - name: The table
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | {name, url: .html_url}' | jq -s . > jobs.json
           {
             echo "## Turborel Jepsen results"
             echo
-            echo "| Test | Workload | Isolation | Nemesis | Verdict | Anomalies found, expected ones included | Seed |"
-            echo "|---|---|---|---|---|---|---|"
-            jq -r -s 'sort_by(.id)[] | "| \(.id) | \(.workload) | \(.isolation) | `\(.nemesis)` | \(.verdict) | \(.anomalies) | \(.seed) |"' summaries/*.json
+            echo "| What it checks · isolation · faults | Result | Anomalies found | Allowed at this level, and found | Links |"
+            echo "|---|---|---|---|---|"
+            jq -r -s --slurpfile jobs jobs.json '
+              sort_by(.name)[] |
+              . as $t | ($jobs[0] | map(select(.name == $t.name)) | first | .url) as $job |
+              "| \(.name) | \(.verdict)\(if .why != "" then ": " + .why else "" end) | \(if .anomalies == "" then "" else .anomalies end) | \(.expected) | [job](\($job // "")) · [store](\(.store)) |"' summaries/*.json
             echo
-            echo "Each test's store is the artifact store-<test> of [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+            echo "**valid**: every check of the history passed. **invalid**: a check found a history the guarantee forbids; the anomaly is named. **unknown**: a check could not decide, as when too few operations succeeded; the check is named. **crashed**: the test itself failed, its first error shown. \"Allowed at this level\" lists what a weaker isolation level permits and the run found: expected, and not counted against it."
+            echo
+            echo "Seeds, versions and each test's details are in its job's summary. The store of a test is the artifact \`store-<id>\`, \`store.tar.gz\`."
           } >> "$GITHUB_STEP_SUMMARY"
