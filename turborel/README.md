@@ -176,8 +176,12 @@ sent is `:fail`, whatever the failure: the server rolls back a session's
 transaction when the statement fails or the session ends. A COMMIT that
 fails is `:fail` for SQLSTATE class 40 (40000, 40001, 40002) and TB911, which
 roll it back, and `:info` for everything else: 08007, a commit in doubt, any
-other connection failure, a timeout. TB910, which a session whose database
-was opened again under it is told, is `:info` wherever it comes. A read-only transaction is `:fail` if
+other connection failure, a timeout. A session whose database was opened
+again under it, told so by SQLSTATE 08006 (RULES.md D1413) or, before
+that, TB910, is `:info` wherever it comes. A login rejected because the
+database is being opened again (SQLSTATE 08004, D1427) is tried again,
+up to five times 200 ms apart; nothing was sent, so if it still fails the
+operation is `:fail`. A read-only transaction is `:fail` if
 its commit fails, as it changed nothing. The op's `:error` holds the phase,
 SQLSTATE, SQLCODE and message; `:member` the member number of the node that
 served it.

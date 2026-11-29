@@ -47,3 +47,10 @@
   (testing "a sorted map of numbers is a value like any other, not a result"
     (is (not (instance? jepsen.turborel.sql.Result (sorted-map 1 2)))))
   (is (= {:value 1, :extra {:k 2}} (into {} (sql/result 1 {:k 2})))))
+
+(deftest reopened-test
+  (is (sql/reopened? (SQLException. "[DESIGN] RULES.md D57, D1413: the database is being opened again, so connect again once it is open" "08004")))
+  (is (sql/reopened? (SQLException. "the session's database was opened again" "08006")))
+  (is (sql/reopened? (SQLException. "x" "TB910")))
+  (is (not (sql/reopened? (SQLException. "the TLS handshake failed" "08006"))))
+  (is (not (sql/reopened? (SQLException. "the server has as many connections as it takes" "08004")))))

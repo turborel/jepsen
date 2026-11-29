@@ -183,9 +183,9 @@
   - :connect, :role, :body: COMMIT was never sent. The server rolls back a
     transaction whose session ends or whose statement fails, so nothing of it
     commits, whatever the failure, a lost connection or a timeout included.
-    TB910 alone is taken as :info: a session whose database was opened again
-    under it is told so by a code of defects, and what became of its
-    transaction is not documented.
+    A session whose database was opened again under it (SQLSTATE 08006
+    saying so, RULES.md D1413, or TB910, which said so before) is taken as
+    :info: what became of its transaction is not documented (`failed`).
   - :commit, read-only: nothing to commit, so nothing changed either way.
   - :commit, a write transaction:
       class 40 (40000, a commit failed and rolled back, -913; 40001, a
@@ -203,6 +203,18 @@
                   (str/starts-with? state "40")         :fail
                   (= "TB911" state)                     :fail
                   :else                                 :info)))
+
+(defn reopened?
+  "Was the failure the server's telling a session or a login that its
+  database was opened again (RULES.md D1413, D1427): SQLSTATE 08006 of a
+  session of an earlier service, 08004 of a login during or across a
+  reopen, or TB910, which said so before?"
+  [^Throwable t]
+  (let [state (sql-state t)
+        msg   (str (.getMessage t))]
+    (boolean (or (= "TB910" state)
+                 (and (#{"08004" "08006"} state)
+                      (re-find #"opened again|D1413|D1427" msg))))))
 
 (defn error-of
   "A compact description of a failure for the history."
@@ -259,6 +271,20 @@
   ([] (conn-state nil))
   ([node] (atom nil :meta {:node node})))
 
+(defn- open-retrying!
+  "Opens a connection to url, connecting again, up to five times 200 ms
+  apart, while a login is rejected because the database is being opened
+  again (SQLSTATE 08004, RULES.md D1427). No statement has been sent, so a
+  failure after is still definite."
+  ^Connection [test url]
+  (loop [i 0]
+    (let [r (try (open! test url)
+                 (catch java.sql.SQLException e
+                   (if (and (< i 4) (reopened? e)) ::again (throw e))))]
+      (if (= ::again r)
+        (do (Thread/sleep 200) (recur (inc i)))
+        r))))
+
 (defn conn!
   "The open connection of holder, made if none is: to the group, keeping the
   node that takes changes, or with --routing pinned to the client's own node
@@ -267,9 +293,9 @@
   (or @holder
       (reset! holder
               (let [node (:node (meta holder))]
-                (open! test (if (and node (= :pinned (:routing test)))
-                              (node-url test node)
-                              (group-url test)))))))
+                (open-retrying! test (if (and node (= :pinned (:routing test)))
+                                       (node-url test node)
+                                       (group-url test)))))))
 
 (defn drop-conn!
   [holder]
@@ -292,10 +318,13 @@
   (throw (ex-info "aborted by the workload" {:type ::abort, :error error})))
 
 (defn- failed
-  "op completed for the failure t in phase."
+  "op completed for the failure t in phase. A session whose database was
+  opened again under it is in doubt, as TB910 was, wherever it is told."
   [holder op wrote? phase ^Throwable t]
   (let [state (sql-state t)
-        type  (classify phase wrote? state)]
+        type  (if (and (#{:role :body} phase) (reopened? t))
+                :info
+                (classify phase wrote? state))]
     (if (must-reconnect? phase t)
       (drop-conn! holder)
       (when-let [c @holder]
