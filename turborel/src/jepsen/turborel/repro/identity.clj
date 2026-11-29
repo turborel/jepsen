@@ -56,6 +56,10 @@
     (with-open [c (connect host user password)]
       (.setAutoCommit c true)
       (with-open [st (.createStatement c)]
+        ; The user's default schema, its own name's, is made if it is not
+        ; there; a database's first user has none.
+        (try (.execute st (str "CREATE SCHEMA AUTHORIZATION " (.toUpperCase ^String user)))
+             (catch Exception _ nil))
         (try (.execute st "DROP TABLE IDENTITY_REPRO") (catch Exception _ nil))
         (.execute st "CREATE TABLE IDENTITY_REPRO (ID BIGINT GENERATED ALWAYS AS IDENTITY, TAG INTEGER NOT NULL)")))
     (let [pool (Executors/newFixedThreadPool threads)
