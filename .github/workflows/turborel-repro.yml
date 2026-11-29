@@ -33,6 +33,40 @@ env:
   LEIN_JAR_SHA256: 7d31ae23ae769e927438b0cd55d15a93e7dabab09fd4fc15877979161e108774
 
 jobs:
+  monotonic:
+    name: "How CLOCK_MONOTONIC looks under libfaketime, as the clock fault runs turboreld"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The probe, run plain and under each way the clock fault runs libfaketime
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends faketime
+          echo "faketime: $(dpkg-query -W -f '${Version}' faketime)"
+          cc -O2 -pthread -o probe turborel/repro/monotonic_probe.c
+          {
+            echo "### CLOCK_MONOTONIC under libfaketime"
+            echo
+            echo "| How | Result |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          run() {
+            out=$(env $1 ./probe 8 200000 2>&1 | tail -1)
+            echo "$2: $out"
+            echo "| \`$2\` | \`$out\` |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          run "" "no libfaketime"
+          for spec in "+0s x1.0" "+0s" "+30s" "+30s x1.2" "-20s x0.85"; do
+            out=$(faketime -m -f "$spec" ./probe 8 200000 2>&1 | tail -1)
+            echo "faketime -m -f '$spec': $out"
+            echo "| \`faketime -m -f '$spec'\` | \`$out\` |" >> "$GITHUB_STEP_SUMMARY"
+            out=$(FAKETIME_DONT_FAKE_MONOTONIC=1 faketime -m -f "$spec" ./probe 8 200000 2>&1 | tail -1)
+            echo "DONT_FAKE_MONOTONIC faketime -m -f '$spec': $out"
+            echo "| \`FAKETIME_DONT_FAKE_MONOTONIC=1 faketime -m -f '$spec'\` | \`$out\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
   identity:
     name: "Identity values returned by FINAL TABLE never repeat: prepared statements and plain statements"
     runs-on: ubuntu-24.04

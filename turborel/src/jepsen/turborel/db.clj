@@ -103,16 +103,28 @@
               "CA = \"" ca-file "\"\n"
               "TICK_MS = " (:tick-ms test 100) "\n"))))
 
-(defn wrapper-script
-  "The script turboreld is started through: it reads the first user's
-  password from standard input, as `--owner` asks, and runs under libfaketime
-  if the test gives this node a clock of its own."
+(defn faketime-spec
+  "libfaketime's FAKETIME of a clock: its offset, and its rate unless it is
+  the real one."
   [clock]
+  (str (if (neg? (:offset clock)) "-" "+") (Math/abs (long (:offset clock))) "s"
+       (when-not (== 1.0 (double (:rate clock)))
+         (str " x" (float (:rate clock))))))
+
+(defn wrapper-script
+  "The script turboreld is started through. It reads the first user's
+  password from standard input, as `--owner` asks, and runs under libfaketime
+  if the test gives this node a clock of its own. With :faketime-monotonic
+  :real, libfaketime fakes the wall clock alone and leaves CLOCK_MONOTONIC
+  as the kernel keeps it."
+  [test clock]
   (str "#!/bin/sh\n"
-       "exec "
        (when clock
-         (str "faketime -m -f \"" (if (neg? (:offset clock)) "-" "+")
-              (Math/abs (long (:offset clock))) "s x" (float (:rate clock)) "\" "))
+         (str "export FAKETIME=\"" (faketime-spec clock) "\"\n"
+              (when (= :real (:faketime-monotonic test))
+                "export FAKETIME_DONT_FAKE_MONOTONIC=1\n")))
+       "exec "
+       (when clock "faketime -m -f \"$FAKETIME\" ")
        bin " \"$@\" < " password-file "\n"))
 
 (defn install!
@@ -249,7 +261,7 @@
           :already-running
           (do
             (cu/write-file! (config test number (:members state)) config-file)
-            (cu/write-file! (wrapper-script (get-in db [:clocks node])) wrapper)
+            (cu/write-file! (wrapper-script test (get-in db [:clocks node])) wrapper)
             (c/exec :chmod "0755" wrapper)
             (cu/start-daemon!
               {:logfile           stdout-file

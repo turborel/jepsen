@@ -75,7 +75,9 @@ the primary alone; `partition-primary`, `partition-ring` and
 SIGSTOP it. `lazyfs` mounts the data on lazyfs and loses un-fsynced writes
 on each kill, and `torn-write` tears one log write mid-run. `clock` bumps
 and strobes clocks, and gives each node its own clock by libfaketime, since
-containers share one; a check confirms the skew reached turboreld. `packet`
+containers share one; a check confirms the skew reached turboreld.
+`--faketime-monotonic real` has libfaketime fake the wall clock alone and
+leave CLOCK_MONOTONIC to the kernel. `packet`
 delays, drops, duplicates and reorders packets. `file-corruption` flips
 bits in and truncates one node's files. `disk-full` fills one node's data
 file system. `member` removes and adds members by `ALTER DATABASE
@@ -100,7 +102,9 @@ gh workflow run turborel.yml -f workload=append -f nemesis=partition,kill -f iso
 `workload=all` runs every workload, and `workload=nightly` the nightly
 matrix. The `turborel-repro` workflow runs `jepsen.turborel.repro.identity`,
 which checks identity values returned by FINAL TABLE outside Jepsen, by
-prepared and plain statements.
+prepared and plain statements, and `repro/monotonic_probe.c`, which shows
+how CLOCK_MONOTONIC looks to a process under each way the clock fault runs
+libfaketime.
 
 ## Results
 

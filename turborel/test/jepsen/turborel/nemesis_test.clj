@@ -42,3 +42,12 @@
     (is (re-find #"(?m)^file=\"/var/lib/turborel/lazyfs/data/log/segment-0000000000.log\"$" c))
     (is (re-find #"(?m)^occurrence=777$" c))
     (is (re-find #"(?m)^persist=\[1\]$" c))))
+
+(deftest faketime-test
+  (is (= "+12s" (db/faketime-spec {:offset 12, :rate 1.0})))
+  (is (= "-3s x1.25" (db/faketime-spec {:offset -3, :rate 1.25})))
+  (let [w (db/wrapper-script {:faketime-monotonic :real} {:offset 0, :rate 1.0})]
+    (is (re-find #"(?m)^export FAKETIME=\"\+0s\"$" w))
+    (is (re-find #"(?m)^export FAKETIME_DONT_FAKE_MONOTONIC=1$" w)))
+  (is (not (re-find #"DONT_FAKE" (db/wrapper-script {} {:offset 0, :rate 1.0}))))
+  (is (not (re-find #"faketime" (db/wrapper-script {} nil)))))
