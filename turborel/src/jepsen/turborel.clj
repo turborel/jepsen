@@ -13,6 +13,8 @@
                     [generator :as gen]
                     [history :as h]
                     [net :as net]
+                    [random :as rand]
+                    [store :as store]
                     [tests :as tests]]
             [jepsen.checker.timeline :as timeline]
             [jepsen.os.debian :as debian]
@@ -33,6 +35,7 @@
                                       [register :as register]
                                       [replica-reads :as replica-reads]
                                       [set :as set-workload]
+                                      [statement-snapshot :as statement-snapshot]
                                       [users :as users]
                                       [wr :as wr]])
   (:import (java.nio.file Files)
@@ -57,7 +60,8 @@
    :internal      internal/workload
    :replica-reads replica-reads/workload
    :users         users/workload
-   :close         close/workload})
+   :close         close/workload
+   :statement-snapshot statement-snapshot/workload})
 
 (def workload-keys
   "The keys of a workload map that are not test keys."
@@ -93,6 +97,47 @@
          :final-ops   (count after)
          :final-ok    (count oks)
          :final-types (frequencies (map :type after))}))))
+
+(defn clock-checker
+  "Whether each node's turboreld ran on the clock the test gave it: the
+  offset of the time it stamped its listening event with from the node's
+  real time, measured as it started, against the offset --faketime gave it.
+  The measurement lags the event by the time the test took to see the port
+  open, so 5 s either way is allowed. Writes clock-check.edn to the store."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [m    @(:clock-check (:db test))
+            bad  (into (sorted-map)
+                       (keep (fn [[node {:keys [measured-offset-ms expected-offset-ms] :as c}]]
+                               (when (or (nil? measured-offset-ms)
+                                         (< 5000 (Math/abs (- (long measured-offset-ms)
+                                                              (long expected-offset-ms)))))
+                                 [node c])))
+                       m)
+            r    {:valid?   (and (= (count m) (count (:nodes test))) (empty? bad))
+                  :faketime (:faketime test)
+                  :nodes    (into (sorted-map) m)
+                  :off      bad}]
+        (spit (store/path! test "clock-check.edn") (pr-str r))
+        r))))
+
+(defn torn-write-checker
+  "Whether the torn write the test configured happened: lazyfs logs \"will
+  persist\" as it persists part of the write. Unknown if it never did, as the
+  run then tested nothing of it."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [node (:torn-write-node test)
+            f    (store/path test node "lazyfs.log")
+            hit  (when (.exists f)
+                   (some #(re-find #"will persist" %) (line-seq (clojure.java.io/reader f))))]
+        {:valid?     (if hit true :unknown)
+         :node       node
+         :occurrence (:torn-write-occurrence test)
+         :fired      (boolean hit)
+         :line       hit}))))
 
 (defn generator
   "The test's generator: the workload's operations under the nemesis for the
@@ -131,11 +176,21 @@
         ; so it is kept in the store and a run can be replayed by --seed.
         seed          (or (:seed opts) (System/currentTimeMillis))
         _             (info "Seed:" seed)
+        clock?        (contains? faults :clock)
+        torn?         (contains? faults :torn-write)
         opts          (assoc opts
+                             ; In containers every node shares one kernel
+                             ; clock: the clock fault gives each node a
+                             ; clock of its own by libfaketime too, unless
+                             ; --faketime says otherwise.
+                             :faketime (or (:faketime opts) (when clock? 1.5))
+                             :torn-write torn?
+                             :torn-write-node (when torn? (rand/nth (vec (:nodes opts))))
+                             :torn-write-occurrence (when torn? (+ 200 (rand/long 3000)))
                              :seed     seed
                              :cert-dir cert-dir
                              :ca-file  (str cert-dir "/ca.pem")
-                             :lazyfs   (or (:lazyfs opts) (contains? faults :lazyfs))
+                             :lazyfs   (or (:lazyfs opts) (contains? faults :lazyfs) torn?)
                              :disk-full (contains? faults :disk-full))
         db            (db/db opts)
         workload      ((workloads workload-name) opts)
@@ -171,6 +226,12 @@
                                                 "stdout.log")}
                            (contains? faults :member)
                            (assoc :members (nemesis/member-checker))
+
+                           (:faketime opts)
+                           (assoc :clock-skew (clock-checker))
+
+                           torn?
+                           (assoc :torn-write (torn-write-checker))
 
                            (:final-generator workload)
                            (assoc :recovery (recovery-checker)))))})))

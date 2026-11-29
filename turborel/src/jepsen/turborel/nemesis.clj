@@ -32,6 +32,7 @@
     :kill               ; SIGKILL of one node, the primary, a majority or all, then a restart
     :kill-primary       ; SIGKILL of the primary
     :lazyfs             ; kill, losing every write the node did not fsync
+    :torn-write         ; on lazyfs, one node's log write torn: a part persisted, then lazyfs crashes
     :pause              ; SIGSTOP of one node, the primary or a majority, then SIGCONT
     :pause-primary      ; SIGSTOP of the primary
     :clock              ; clocks bumped, strobed and reset (jepsen.nemesis.time)

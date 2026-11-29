@@ -1,1 +1,1 @@
-["append", "wr", "bank", "register", "set", "set-full", "counter", "long-fork", "monotonic", "g2", "dirty", "ids", "internal", "replica-reads", "users", "close"]
+["append", "wr", "bank", "register", "set", "set-full", "counter", "long-fork", "monotonic", "g2", "dirty", "ids", "internal", "replica-reads", "users", "close", "statement-snapshot"]

@@ -868,5 +868,65 @@
   "nodes": 5,
   "concurrency": "10",
   "extra": "--standalone --nodes n1"
+ },
+ {
+  "id": "statement-snapshot-ser-standard",
+  "workload": "statement-snapshot",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "statement-snapshot-rr-standard",
+  "workload": "statement-snapshot",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "statement-snapshot-rc-standard",
+  "workload": "statement-snapshot",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-torn-write-kill",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "torn-write,kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "bank-ser-torn-write",
+  "workload": "bank",
+  "isolation": "serializable",
+  "nemesis": "torn-write,kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-ser-torn-write",
+  "workload": "set",
+  "isolation": "serializable",
+  "nemesis": "torn-write,partition",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
  }
 ]

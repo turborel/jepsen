@@ -150,6 +150,51 @@
   []
   (c/su (meh (c/exec :umount :-l base-dir))))
 
+;; lazyfs, with torn writes
+
+(def log-segment
+  "The log's first segment, under the data directory: every log write of a
+  run of a few minutes goes to it."
+  "log/segment-0000000000.log")
+
+(defn torn-write-config
+  "lazyfs's split_write fault: the occurrence-th write to the log's first
+  segment is split in three, its first part alone persisted, and lazyfs then
+  crashes, as power lost mid-write would leave the file (see lazyfs 0.3.0's
+  README). lazyfs matches the file by its path in the directory backing the
+  mount."
+  [lazyfs occurrence]
+  (str "\n[[injection]]\n"
+       "type=\"split_write\"\n"
+       "file=\"" (:data-dir lazyfs) "/" log-segment "\"\n"
+       "occurrence=" occurrence "\n"
+       "parts=3\n"
+       "persist=[1]\n"))
+
+(defn mount-lazyfs!
+  "Mounts lazyfs as jepsen.lazyfs/mount! does, its configuration given extra
+  sections, as a torn write's."
+  [{:keys [dir data-dir lazyfs-dir chown user config-file log-file] :as lazyfs} extra]
+  (c/su
+    (c/exec :mkdir :-p dir data-dir)
+    (c/exec :chown chown dir)
+    (c/exec :chown :-R chown lazyfs-dir)
+    (c/exec :touch log-file)
+    (cu/write-file! (str (lazyfs/config lazyfs) extra) config-file)
+    (lazyfs/start-daemon! lazyfs)
+    (util/await-fn (fn [] (or (re-find #"lazyfs" (c/exec :findmnt dir))
+                              (throw (ex-info "lazyfs not mounted" {:dir dir}))))
+                   {:retry-interval 500, :log-interval 5000
+                    :log-message "Waiting for lazyfs to mount"}))
+  lazyfs)
+
+(defn torn-occurrence
+  "The write of the log's first segment the torn write is made of, if this
+  node is the test's torn-write node."
+  [test node]
+  (when (and (:torn-write test) (= node (:torn-write-node test)))
+    (:torn-write-occurrence test)))
+
 ;; Processes
 
 (defn signal!
@@ -178,6 +223,15 @@
       (do (info node "is no member of the group; not starting it")
           :not-member)
       (c/su
+        ; A torn write crashes lazyfs, and its mount with it: turboreld is
+        ; stopped and the directory mounted again, with the writes lazyfs
+        ; had persisted, and no fault configured.
+        (when-let [l (:lazyfs db)]
+          (when-not (lazyfs/mounted? l)
+            (info "lazyfs is not mounted at" (:dir l) "(a torn write crashed it?); mounting it again")
+            (signal! "KILL")
+            (meh (c/exec :fusermount :-uz (:dir l)))
+            (mount-lazyfs! l "")))
         (if (running?)
           :already-running
           (do
@@ -263,7 +317,30 @@
                               :rate   (faketime/rand-factor factor)}])
                   (:nodes test)))))
 
-(defrecord TurborelDB [state clocks lazyfs]
+(defn listening-ms
+  "The time, in ms since the epoch, of the last listening event of this
+  node's diagnostics log: a timestamp of turboreld's own clock."
+  []
+  (when-let [line (last (str/split-lines
+                          (try (c/exec :grep "\"event\":\"listening\"" log-file)
+                               (catch Exception _ ""))))]
+    (when-let [[_ t] (re-find #"\"time\":\"([^\"]+)\"" line)]
+      (.toEpochMilli (java.time.Instant/parse t)))))
+
+(defn check-clock!
+  "Compares the time turboreld stamped its listening event with, a moment
+  ago, with this node's real time, and records the difference beside the
+  offset --faketime gave the node: whether the skew reached turboreld."
+  [db node]
+  (let [logged (listening-ms)
+        now    (parse-long (str/trim (c/exec :date "+%s%3N")))
+        clock  (get (:clocks db) node)]
+    (swap! (:clock-check db) assoc node
+           {:measured-offset-ms (when logged (- logged now))
+            :expected-offset-ms (if clock (* 1000 (long (:offset clock))) 0)
+            :rate               (if clock (double (:rate clock)) 1.0)})))
+
+(defrecord TurborelDB [state clocks lazyfs clock-check]
   db/DB
   (setup! [db test node]
     (when (= node (first (:nodes test)))
@@ -273,7 +350,9 @@
     (mount-disk! test)
     (when lazyfs
       (lazyfs/install!)
-      (lazyfs/mount! lazyfs))
+      (mount-lazyfs! lazyfs (if-let [n (torn-occurrence test node)]
+                              (torn-write-config lazyfs n)
+                              "")))
     (c/su (c/exec :mkdir :-p data-dir))
     (when (:standalone test)
       ; A database kept in a directory and not replicated is given its
@@ -282,6 +361,7 @@
                     :< password-file)))
     (start-node! test db node true)
     (await-port! 120000)
+    (check-clock! db node)
     (jepsen/synchronize test)
     (when (= node (first (:nodes test)))
       (info "Waiting for the group to elect a primary and make its first user")
@@ -340,6 +420,7 @@
   [opts]
   (map->TurborelDB
     {:state  (atom (initial-state (:nodes opts)))
+     :clock-check (atom {})
      :clocks (clocks opts)
      :lazyfs (when (:lazyfs opts)
                (lazyfs/lazyfs {:dir data-dir

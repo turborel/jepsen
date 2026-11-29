@@ -35,3 +35,10 @@
     (is (re-find #"(?m)^MEMBERS = \"1=n1:7423,2=n2:7423,3=n3:7423\"$" c))
     (is (re-find #"(?m)^TICK_MS = 50$" c))
     (is (re-find #"(?m)^TLS = \"REQUIRED\"$" c))))
+
+(deftest torn-write-config-test
+  (let [c (db/torn-write-config {:data-dir "/var/lib/turborel/lazyfs/data"} 777)]
+    (is (re-find #"(?m)^type=\"split_write\"$" c))
+    (is (re-find #"(?m)^file=\"/var/lib/turborel/lazyfs/data/log/segment-0000000000.log\"$" c))
+    (is (re-find #"(?m)^occurrence=777$" c))
+    (is (re-find #"(?m)^persist=\[1\]$" c))))

@@ -15,7 +15,8 @@
   "internal": "A transaction reads its own writes",
   "replica-reads": "Backup reads after a commit's position see it",
   "users": "Users and grants survive crashes",
-  "close": "Closed connection never commits"
+  "close": "Closed connection never commits",
+  "statement-snapshot": "One statement reads one snapshot"
  },
  "isolation": {
   "serializable": "SERIALIZABLE",
@@ -41,7 +42,8 @@
   "file-corruption": "file corruption",
   "disk-full": "full disk",
   "member": "membership changes",
-  "restart": "cluster restarts"
+  "restart": "cluster restarts",
+  "torn-write": "a torn log write"
  },
  "anomalies": {
   "G-single-item-realtime": "stale read: a transaction missed one that finished before it began",
@@ -80,6 +82,9 @@
   "matches": "turboreld panicked",
   "final-ok": "the group never recovered",
   "illegal": "two transactions of a predicate write skew both committed",
-  "G1a-failed-write": "aborted read: a read saw a failed write"
+  "G1a-failed-write": "aborted read: a read saw a failed write",
+  "torn-count": "a statement saw two states",
+  "torn": "a statement saw two states",
+  "off": "a node's clock was not the one it was given"
  }
 }

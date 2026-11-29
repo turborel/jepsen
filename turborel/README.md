@@ -56,6 +56,7 @@ these guarantees:
 | Generated IDs never repeat | `ids` | Sequence values (`NEXT VALUE FOR`) and identity values (`GENERATED ALWAYS AS IDENTITY`, read through `FINAL TABLE`): none acknowledged twice, none lost from the final read. |
 | A transaction reads its own writes | `internal` | A transaction reads its own writes: a value written, then read; updated, then read again; then found by a predicate. |
 | Users and grants survive crashes | `users` | Users and grants, kept in the catalog: `CREATE USER` and `GRANT` on the primary; each node asked, by its own address, for the users it knows (`INFORMATION_SCHEMA.USERS`); logins to each node as the users made. At the end every node must list every user whose `CREATE USER` was acknowledged, within a minute (the wait is reported as `:catch-up-ms`), and take a login of a sample of 20 users whose `GRANT` was acknowledged too; and a primary must never forget a user it listed. A fifth of the run's list operations are logins instead, each a PBKDF2 of the server's 600,000 iterations. A backup opened again recovers from its last checkpoint and catches up from the group, so for a while it lists fewer users and refuses their logins: counted, not failed. |
+| One statement reads one snapshot | `statement-snapshot` | Pairs of rows set to one fresh value by two UPDATEs of one transaction, and read by one statement, `WHERE K IN (?, ?)` or a join of the table with itself, which must see both rows equal, at every level, READ COMMITTED's snapshot per statement included. |
 | Closed connection never commits | `close` | A transaction whose statement failed with TB911 (a lock wait past its session's 200 ms `LOCKS.TIMEOUT_MS`), then closed, with or without a ROLLBACK that fails first: its insert must never be committed. |
 | Backup reads after a commit's position see it | `replica-reads` | Reads on each client's own node, a backup as a rule. With `REPLICATION.READ_AFTER` set to the position of the client's last acknowledged write (`commitPosition`), a read must see that write; without it, a session's reads of a key must never go backwards. |
 
@@ -78,9 +79,10 @@ these guarantees:
 | `kill` | kills | SIGKILL of turboreld on one node, the primary, a majority or every node, then a restart |
 | `kill-primary` | primary killed | SIGKILL of the primary |
 | `lazyfs` | kills + lost un-fsynced writes | The data directory on [lazyfs](https://github.com/dsrhaslab/lazyfs); a kill also loses every write the node had not fsynced |
+| `torn-write` | a torn log write | The data directory on lazyfs on every node; on one node, chosen at random, one write to the log, between the 200th and the 3200th, is split in three, its first part alone persisted, and lazyfs then crashes, as power lost mid-write would leave the file (lazyfs's `split_write`). The node is mounted again, and turboreld started, by the next start; the `torn-write` check is unknown if the write never came |
 | `pause` | pauses | SIGSTOP of one node, the primary or a majority, then SIGCONT |
 | `pause-primary` | primary paused | SIGSTOP of the primary |
-| `clock` | clock jumps | Clocks bumped, strobed and reset (`jepsen.nemesis.time`) |
+| `clock` | clock jumps | Clocks bumped, strobed and reset (`jepsen.nemesis.time`); and, unless `--faketime` says otherwise, each node's turboreld run under libfaketime at `--faketime 1.5`, so the nodes' clocks differ though they share one kernel's. The `clock-skew` check verifies the skew reached turboreld |
 | `packet` | slow, lost and reordered packets | Latency, loss, duplication and reordering of packets (tc netem) |
 | `file-corruption` | file corruption | Bits flipped in one node's data files, and its log's files truncated |
 | `disk-full` | full disk | The data's file system, a tmpfs of `--disk-size` on each node, filled on one node, the primary or a minority, then freed |
@@ -216,7 +218,7 @@ mvn install:install-file -Dfile=turborel-jdbc-0.0.0.jar \
 | `--tick-ms` | 100 | REPLICATION.TICK_MS |
 | `--recovery-time` | 20 | seconds between healing and the final reads |
 | `--final-time-limit` | 120 | seconds the final reads may take |
-| `--faketime` | | run turboreld under libfaketime, each node's clock offset by up to 30 s and running at a rate within this factor of the others' |
+| `--faketime` | 1.5 with `clock`, else none | run turboreld under libfaketime, each node's clock offset by up to 30 s and running at a rate within this factor of the others' |
 | `--disk-size` | `512m` | with `disk-full`, the size of each node's data file system |
 | `--key-count` | 10 | keys a transaction workload works over at once |
 | `--min-txn-length`, `--max-txn-length` | 1, 4 | operations in a transaction |
@@ -278,8 +280,10 @@ reads stop seeing it.
 write a node had not fsynced, at Turborel's default durability (LOG.DURABILITY
 DATA, unchanged). Partitions include non-transitive shapes (overlapping
 majorities, a bridge) and one-way ones. Corruption touches one node at a
-time, a minority. Clock faults change the clock every node shares in
-containers; `--faketime` gives each node its own.
+time, a minority. Clock faults move the clock every node shares in
+containers, and give each node a clock of its own by libfaketime, verified
+to have reached turboreld (`clock-skew`). A torn write (`torn-write`) leaves
+one log write half persisted on one node, its file system crashed.
 
 **Replay.** Each run is seeded (`--seed`), and its seed is in its log and
 the workflow's summary. An anomaly is checked by hand in the history before
@@ -304,14 +308,22 @@ that takes changes.
 ## Limits of the environment
 
 - In containers every node shares the runner's kernel, and so its clock:
-  `clock` bumps and strobes the clock of every node and the control node at
-  once, and tests what a jump of the time does, not skew between nodes.
-  `--faketime` gives each node a clock of its own, through libfaketime, for
-  skew and drift.
+  `jepsen.nemesis.time` bumps and strobes the clock of every node and the
+  control node at once. So the `clock` fault also runs each node's
+  turboreld under libfaketime (`--faketime 1.5` unless given otherwise),
+  its clock offset by up to 30 s and running at its own rate. The
+  `clock-skew` check, and `clock-check.edn` in the store, compare the time
+  turboreld stamped its `listening` event with against the node's real
+  time at that moment, beside the offset it was given, within 5 s.
+  libfaketime shifts CLOCK_REALTIME and, with `-m`, CLOCK_MONOTONIC as the
+  process sees them; the kernel's own timers are not shifted.
 - lazyfs is built from source on each node as the test sets up, which takes
   a few minutes.
-- Jepsen drives lazyfs only to lose what was not fsynced; torn writes are
-  not injected yet.
-- Elle has no model of READ COMMITTED's snapshot per statement; at that
-  level the suite checks read committed, and the bank, monotonic and
-  long-fork checks of what a single statement must see.
+- lazyfs 0.3.0, as the fork drives it, loses what was not fsynced on a
+  kill, and tears one write by its `split_write` injection (`torn-write`),
+  configured before the mount: one write a run, on one node. Its `reorder`
+  injection, and torn writes of the data files, are not wired yet.
+- Elle has no model of READ COMMITTED's snapshot per statement; the
+  `statement-snapshot` workload checks it directly, by single statements
+  reading two rows written together, and bank, monotonic and long-fork check
+  what a single statement must see.
