@@ -1,0 +1,130 @@
+# Reproductions of Turborel findings outside Jepsen: one server in a
+# container, turborel-jdbc on the runner over the server's Unix socket, and a
+# small program of the suite's (turborel/src/jepsen/turborel/repro/). Run by
+# hand. See turborel/README.md.
+name: turborel-repro
+
+on:
+  workflow_dispatch:
+    inputs:
+      threads:
+        description: "Sessions inserting at once"
+        type: string
+        default: "2 8"
+      inserts:
+        description: "Inserts each session makes"
+        type: string
+        default: "5000"
+      image:
+        description: "The turboreld image"
+        type: string
+        default: ghcr.io/turborel/turborel:nightly
+      driver_ref:
+        description: "The turborel-java commit, branch or tag to build the JDBC driver from"
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+env:
+  LEIN_VERSION: "2.11.2"
+  LEIN_SCRIPT_SHA256: f83e3de252cb09d301f18f1912acffa807b54c1c9a96772ae63847a946032bd4
+  LEIN_JAR_SHA256: 7d31ae23ae769e927438b0cd55d15a93e7dabab09fd4fc15877979161e108774
+
+jobs:
+  identity:
+    name: "Identity values returned by FINAL TABLE never repeat: prepared statements and plain statements"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: jdk17
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - id: jdk21
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: turborel/turborel-java
+          ref: ${{ inputs.driver_ref }}
+          path: turborel-java
+          persist-credentials: false
+      - name: The JDBC driver, in the local Maven repository
+        run: |
+          (cd turborel-java && ./gradlew jar --no-configuration-cache \
+            "-Dorg.gradle.java.installations.paths=${{ steps.jdk17.outputs.path }},${{ steps.jdk21.outputs.path }}")
+          mvn -q install:install-file -Dfile=turborel-java/build/libs/turborel-jdbc-0.0.0.jar \
+            -DgroupId=com.turborel -DartifactId=turborel-jdbc -Dversion=0.0.0 -Dpackaging=jar
+      - name: Leiningen
+        run: |
+          mkdir -p "$HOME/.local/bin" "$HOME/.lein/self-installs"
+          curl -fsSL -o "$HOME/.local/bin/lein" \
+            "https://codeberg.org/leiningen/leiningen/raw/tag/$LEIN_VERSION/bin/lein"
+          curl -fsSL -o "$HOME/.lein/self-installs/leiningen-$LEIN_VERSION-standalone.jar" \
+            "https://github.com/technomancy/leiningen/releases/download/$LEIN_VERSION/leiningen-$LEIN_VERSION-standalone.jar"
+          echo "$LEIN_SCRIPT_SHA256  $HOME/.local/bin/lein" | sha256sum -c -
+          echo "$LEIN_JAR_SHA256  $HOME/.lein/self-installs/leiningen-$LEIN_VERSION-standalone.jar" | sha256sum -c -
+          chmod 0755 "$HOME/.local/bin/lein"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: One turboreld, its database in a directory, its socket shared with the runner
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          docker pull "$IMAGE"
+          echo "image digest: $(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+          mkdir -p "$RUNNER_TEMP/tr/data" "$RUNNER_TEMP/tr/sock"
+          echo repro-password | docker run -i --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/tr/data:/data" "$IMAGE" --dir /data/db user add repro --owner
+          docker run -d --name tr --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/tr/data:/data" -v "$RUNNER_TEMP/tr/sock:/sock" "$IMAGE" \
+            --dir /data/db --set SERVER.SOCKET=/sock/s --set SERVER.HOST= --log /data/turboreld.log
+          for i in $(seq 1 30); do [ -S "$RUNNER_TEMP/tr/sock/s" ] && break; sleep 1; done
+          docker logs tr
+          ls -l "$RUNNER_TEMP/tr/sock"
+      - name: The reproduction
+        working-directory: turborel
+        env:
+          THREADS: ${{ inputs.threads }}
+          INSERTS: ${{ inputs.inserts }}
+        run: |
+          set +e
+          {
+            echo "### Identity values returned by FINAL TABLE"
+            echo
+            echo '```sql'
+            echo "CREATE TABLE IDENTITY_REPRO (ID BIGINT GENERATED ALWAYS AS IDENTITY, TAG INTEGER NOT NULL)"
+            echo "-- each session, autocommit off, SERIALIZABLE, in a loop:"
+            echo "SELECT ID FROM FINAL TABLE (INSERT INTO IDENTITY_REPRO (TAG) VALUES (1)); COMMIT"
+            echo '```'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for mode in prepared statement; do
+            for t in $THREADS; do
+              out=$(lein run -m jepsen.turborel.repro.identity "$RUNNER_TEMP/tr/sock/s" repro repro-password "$mode" "$t" "$INSERTS" 2>&1)
+              code=$?
+              echo "$out" | tail -3
+              result=$(echo "$out" | grep '^{:mode' | tail -1)
+              echo "- \`$result\`" >> "$GITHUB_STEP_SUMMARY"
+              [ "$code" -ne 0 ] && status=1
+            done
+          done
+          exit $status
+      - name: The server's log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: identity-repro-log
+          path: ${{ runner.temp }}/tr/turboreld.log
+          retention-days: 30

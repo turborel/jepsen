@@ -129,6 +129,21 @@ its faults, in the words of the tables here (from
 SERIALIZABLE · partitions + kills"; its short key, as
 `append-ser-partition-kill`, names its artifacts.
 
+### Reproductions outside Jepsen
+
+[.github/workflows/turborel-repro.yml](../.github/workflows/turborel-repro.yml),
+run by hand, runs one turboreld in a container and a small program of the
+suite's against it over the server's Unix socket, through turborel-jdbc.
+`jepsen.turborel.repro.identity` has sessions insert rows of a table with an
+identity column in a loop, autocommit off, each insert reading its ID back
+through `FINAL TABLE` and committed, by a `PreparedStatement` executed again
+and again or by a plain `Statement`; it compares the IDs returned with each
+other and with the table's. Elsewhere:
+
+```
+lein run -m jepsen.turborel.repro.identity HOST USER PASSWORD prepared|statement THREADS INSERTS
+```
+
 ## Reading the results
 
 Each test job uploads its store as the artifact `store-<test>`, one archive,
