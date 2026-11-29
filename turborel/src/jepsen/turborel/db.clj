@@ -256,7 +256,11 @@
     (signal! "KILL")
     (meh (c/exec :rm :-f pid-file))
     (when-let [l (:lazyfs db)]
-      (lazyfs/lose-unfsynced-writes! l))
+      ; A lazyfs a torn write crashed answers no command, and has nothing
+      ; left to lose.
+      (try (lazyfs/lose-unfsynced-writes! l)
+           (catch Exception e
+             (warn "lazyfs did not lose its un-fsynced writes (crashed?):" (.getMessage e)))))
     :killed))
 
 (defn stop-node!
@@ -360,7 +364,12 @@
       (c/su (c/exec bin :--dir data-dir :user :add sql/user :--owner
                     :< password-file)))
     (start-node! test db node true)
-    (await-port! 120000)
+    (if (torn-occurrence test node)
+      ; The torn write may come, and crash lazyfs, as the group forms.
+      (try (await-port! 120000)
+           (catch Exception e
+             (warn "the torn-write node did not listen as it started:" (.getMessage e))))
+      (await-port! 120000))
     (check-clock! db node)
     (jepsen/synchronize test)
     (when (= node (first (:nodes test)))

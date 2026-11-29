@@ -186,7 +186,7 @@
                              :faketime (or (:faketime opts) (when clock? 1.5))
                              :torn-write torn?
                              :torn-write-node (when torn? (rand/nth (vec (:nodes opts))))
-                             :torn-write-occurrence (when torn? (+ 200 (rand/long 3000)))
+                             :torn-write-occurrence (when torn? (+ 3000 (rand/long 6000)))
                              :seed     seed
                              :cert-dir cert-dir
                              :ca-file  (str cert-dir "/ca.pem")
