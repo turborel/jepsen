@@ -324,7 +324,9 @@
     (try
       (let [conn (conn! holder test)]
         (vreset! phase :role)
-        (let [r (role conn)]
+        (let [r (if (false? (:role-check test))
+                  {:role "PRIMARY"}
+                  (role conn))]
           (when-not (= "PRIMARY" (:role r))
             (throw (ex-info "not the primary"
                             {:type ::not-primary, :role r})))

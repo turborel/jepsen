@@ -209,6 +209,7 @@ mvn install:install-file -Dfile=turborel-jdbc-0.0.0.jar \
 | `--table-count` | 2 | tables the keys are spread over |
 | `--isolation` | `serializable` | the transactions' level: `read-committed`, `repeatable-read` or `serializable` |
 | `--commit-at-end` | `on` | every session's `SESSION.COMMIT_AT_END`: `on`, the server's default, or `off` |
+| `--role-check`, `--no-role-check` | on | whether each transaction first asks its node for its role; off only to narrow down a finding, as reads may then be served by a backup |
 | `--routing` | `group` | `group`: each client's URL names every node, and the driver keeps the one taking changes; `pinned`: each client connects to its own node alone, and fails while that node is no primary |
 | `--consistency-models` | those of `--isolation` | the models Elle checks, in place of the level's |
 | `--seed` | the time | seeds `jepsen.random`; each run logs `Seed: N`, and the workflow's summary shows it |

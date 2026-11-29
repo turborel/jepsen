@@ -265,6 +265,9 @@
     :parse-fn keyword
     :validate [#{:on :off} "Must be on or off"]]
 
+   [nil "--[no-]role-check" "Begin each transaction by asking the node for its role, and refuse it on a node that is no primary. --no-role-check leaves the node to refuse what it does not take, to narrow down a finding; reads may then be served by a backup."
+    :default true]
+
    [nil "--routing HOW" "group: every client connects through every node's address, keeping the one that takes changes; pinned: each client connects to its own node alone."
     :default  :group
     :parse-fn keyword
