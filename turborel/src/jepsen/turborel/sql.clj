@@ -324,7 +324,8 @@
     (try
       (let [conn (conn! holder test)]
         (vreset! phase :role)
-        (let [r (if (false? (:role-check test))
+        ; A server alone (--standalone) has no replicas, and takes changes.
+        (let [r (if (or (false? (:role-check test)) (:standalone test))
                   {:role "PRIMARY"}
                   (role conn))]
           (when-not (= "PRIMARY" (:role r))

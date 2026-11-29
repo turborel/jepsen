@@ -95,11 +95,13 @@
        "WAIT = " (if (:lock-wait test true) "true" "false") "\n"
        "TIMEOUT_MS = 5_000\n"
        "\n"
-       "[REPLICATION]\n"
-       "REPLICA = " number "\n"
-       "MEMBERS = \"" (members-text members) "\"\n"
-       "CA = \"" ca-file "\"\n"
-       "TICK_MS = " (:tick-ms test 100) "\n"))
+       (if (:standalone test)
+         "# --standalone: one server, its database not replicated.\n"
+         (str "[REPLICATION]\n"
+              "REPLICA = " number "\n"
+              "MEMBERS = \"" (members-text members) "\"\n"
+              "CA = \"" ca-file "\"\n"
+              "TICK_MS = " (:tick-ms test 100) "\n"))))
 
 (defn wrapper-script
   "The script turboreld is started through: it reads the first user's
@@ -189,7 +191,7 @@
               :--dir    data-dir
               :--log    log-file
               :--config config-file
-              (when owner? [:--owner sql/user]))
+              (when (and owner? (not (:standalone test))) [:--owner sql/user]))
             :started))))))
 
 (defn kill-node!
@@ -271,6 +273,11 @@
       (lazyfs/install!)
       (lazyfs/mount! lazyfs))
     (c/su (c/exec :mkdir :-p data-dir))
+    (when (:standalone test)
+      ; A database kept in a directory and not replicated is given its
+      ; first user by `user add`, before it is served.
+      (c/su (c/exec bin :--dir data-dir :user :add sql/user :--owner
+                    :< password-file)))
     (start-node! test db node true)
     (await-port! 120000)
     (jepsen/synchronize test)
