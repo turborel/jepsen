@@ -209,7 +209,11 @@ transaction back, or its COMMIT was refused with SQLSTATE class 40 or TB911.
 A timeout, a lost connection, a commit in doubt (08007) or any other failure
 of a COMMIT is `:info`. After an `:info` Jepsen retires the process and opens
 a new client, and the suite drops the connection after any failure it cannot
-trust, so nothing of a session in doubt is reused. Every read waits at most
+trust, so nothing of a session in doubt is reused. Each session sets
+`SESSION.COMMIT_AT_END` OFF: by default a transaction still open as its
+session ends is committed, and turborel-jdbc's `Connection.close` ends the
+session, so a connection closed after a failure would commit what the
+history records as `:fail`. Every read waits at most
 `--socket-timeout` on the server, so a client never hangs on a partitioned
 node.
 

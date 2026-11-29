@@ -27,7 +27,9 @@
   (is (sql/must-reconnect? :commit (SQLException. "x" "40001")))
   (is (sql/must-reconnect? :body (SQLException. "lost" "08006")))
   (is (not (sql/must-reconnect? :body (SQLException. "conflict" "TB911"))))
-  (is (sql/must-reconnect? :body (RuntimeException. "no state"))))
+  (is (sql/must-reconnect? :body (RuntimeException. "no state")))
+  (is (sql/must-reconnect? :body (SQLException. "user dropped" "28000")))
+  (is (sql/must-reconnect? :body (SQLException. "opened again" "TB910"))))
 
 (deftest url-test
   (let [test {:nodes ["n1" "n2"], :ca-file "/tmp/ca.pem"}]

@@ -76,10 +76,18 @@
 (defn open!
   "Opens a connection to url, its reads bounded by the test's
   :socket-timeout (ms), at the test's :isolation level (SERIALIZABLE if it
-  names none) with autocommit off."
+  names none) with autocommit off.
+
+  The session is set SESSION.COMMIT_AT_END OFF. By default a transaction open
+  as its session ends is committed (ON, after X3.135-1986), and
+  turborel-jdbc's Connection.close ends the session; so a connection closed
+  after a failure would commit what the transaction had done, which the
+  history records as :fail."
   ^Connection [test url]
   (let [conn (DriverManager/getConnection url (props))]
     (try
+      (with-open [st (.createStatement conn)]
+        (.execute st "SET SESSION.COMMIT_AT_END = 'OFF'"))
       (.setNetworkTimeout conn direct-executor (:socket-timeout test 10000))
       (.setTransactionIsolation conn (isolation/jdbc-level
                                        (:isolation test :serializable)))
@@ -202,8 +210,9 @@
 
 (defn must-reconnect?
   "After a failure, is the connection of no further use? A connection lost
-  (class 08, a timeout), a node that is not the primary, or any failure at
-  commit, whose session state we cannot trust."
+  (class 08, a timeout), a session refused (class 28, TB910), a node that is
+  not the primary, or any failure at commit, whose session state we cannot
+  trust."
   [phase ^Throwable t]
   (let [state (sql-state t)]
     (boolean (or (= phase :connect)
@@ -211,6 +220,11 @@
                  (= phase :commit)
                  (nil? state)
                  (connection-state? state)
+                 ; A session whose user is gone, or whose database was
+                 ; opened again under it ("begin another"), takes nothing
+                 ; more.
+                 (str/starts-with? state "28")
+                 (= "TB910" state)
                  (timeout? t)))))
 
 ;; Roles
@@ -258,7 +272,9 @@
 (defn- rollback-quietly!
   [^Connection conn]
   (try (.rollback conn) true
-       (catch Throwable _ false)))
+       (catch Throwable t
+         (info "ROLLBACK failed, so the connection is closed:" (.getMessage t))
+         false)))
 
 (defn abort!
   "Called from a transaction's body: rolls it back and completes its op as

@@ -15,6 +15,7 @@
             [elle.list-append :as la]
             [jepsen [checker :as checker]
                     [client :as client]
+                    [generator :as gen]
                     [store :as store]]
             [jepsen.tests.cycle.append :as append]
             [jepsen.turborel [isolation :as isolation]
@@ -74,6 +75,25 @@
   (close! [this test]
     (sql/drop-conn! conn)))
 
+(defrecord FinalReads [f]
+  gen/Generator
+  (op [this test ctx]
+    (when-let [mk (:max-key ctx)]
+      (gen/op (->> (range (inc mk))
+                   (partition-all 8)
+                   (map (fn [ks]
+                          (gen/until-ok
+                            (gen/repeat {:f :txn, :value (mapv (fn [k] [f k nil]) ks)})))))
+              test ctx)))
+  (update [this test ctx event] this))
+
+(defn final-reads
+  "Reads every key ever written, eight a transaction, each transaction tried
+  again until it succeeds, so a node still recovering costs no key its final
+  read. f is the read's function: :r."
+  []
+  (FinalReads. :r))
+
 (defn model-checker
   "Elle's list-append checker under one consistency model, in a directory of
   its own."
@@ -109,5 +129,6 @@
                 :max-txn-length     (:max-txn-length opts 4)
                 :max-writes-per-key (:max-writes-per-key opts 32)}]
     (assoc (append/test eopts)
+           :final-generator (final-reads)
            :client  (Client. nil)
            :checker (models-checker opts (partial model-checker eopts)))))

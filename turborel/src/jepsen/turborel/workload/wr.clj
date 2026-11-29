@@ -10,7 +10,7 @@
                     [store :as store]]
             [jepsen.tests.cycle.wr :as wr]
             [jepsen.turborel.sql :as sql]
-            [jepsen.turborel.workload.append :refer [models-checker]]))
+            [jepsen.turborel.workload.append :refer [final-reads models-checker]]))
 
 (defn table
   [test k]
@@ -64,5 +64,6 @@
                 :max-txn-length     (:max-txn-length opts 4)
                 :max-writes-per-key (:max-writes-per-key opts 32)}]
     (assoc (wr/test eopts)
+           :final-generator (final-reads)
            :client  (Client. nil)
            :checker (models-checker opts (partial model-checker eopts)))))
