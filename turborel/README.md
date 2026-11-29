@@ -182,6 +182,23 @@ its commit fails, as it changed nothing. The op's `:error` holds the phase,
 SQLSTATE, SQLCODE and message; `:member` the member number of the node that
 served it.
 
+## What the suite finds
+
+The nightly matrix's invalid results, each checked by hand in its history
+and its nodes' logs, are tracked in
+[turborel/turborel#72](https://github.com/turborel/turborel/issues/72).
+At the time of writing they fall in these classes, and no other:
+
+| Finding | Tests it shows in |
+|---|---|
+| A node that has lost its majority (cut off by a partition, one-way or a ring included; paused; or just restarted in its saved view) still says PRIMARY in `INFORMATION_SCHEMA.REPLICAS` and serves stale reads | `append`, `wr`, `counter`, `monotonic`, `set-full` under partitions, pauses and kills, at every level |
+| A restarted node serves its last checkpoint, which no run ever takes past the group's creation, until it catches up: users missing, logins refused, live sessions told their user was dropped; catch-up grows with the run | `users` |
+| A node lists a user and refuses its login | `users` |
+| A prepared `SELECT … FROM FINAL TABLE (INSERT …)` executed by several sessions returns one identity value to two of them | `ids`, and `turborel-repro` |
+| `ALTER DATABASE REPLICATION MEMBERS` gives a removed member's number again; a removed member serves on | `append` under `member` |
+| A full disk wedges a member's replica until its server restarts; enough such members stop the group | `append` under `disk-full` |
+| With clocks running at rates up to 30% apart, the group may serve no change for minutes | `append` under `clock` or `--faketime` |
+
 ## Running elsewhere
 
 The suite runs from any control node with JDK 21, Leiningen and openssl,
