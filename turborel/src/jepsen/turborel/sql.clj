@@ -68,10 +68,13 @@
     (execute [_ r] (.run ^Runnable r))))
 
 (defn- props
-  ^Properties []
-  (doto (Properties.)
-    (.setProperty "user" user)
-    (.setProperty "password" password)))
+  "The credentials of the suite's user, or those test's :login gives as
+  [user password]."
+  ^Properties [test]
+  (let [[u p] (:login test [user password])]
+    (doto (Properties.)
+      (.setProperty "user" u)
+      (.setProperty "password" p))))
 
 (defn open!
   "Opens a connection to url, its reads bounded by the test's
@@ -84,7 +87,7 @@
   after a failure would commit what the transaction had done, which the
   history records as :fail."
   ^Connection [test url]
-  (let [conn (DriverManager/getConnection url (props))]
+  (let [conn (DriverManager/getConnection url (props test))]
     (try
       (with-open [st (.createStatement conn)]
         (.execute st "SET SESSION.COMMIT_AT_END = 'OFF'"))
@@ -179,6 +182,9 @@
   - :connect, :role, :body: COMMIT was never sent. The server rolls back a
     transaction whose session ends or whose statement fails, so nothing of it
     commits, whatever the failure, a lost connection or a timeout included.
+    TB910 alone is taken as :info: a session whose database was opened again
+    under it is told so by a code of defects, and what became of its
+    transaction is not documented.
   - :commit, read-only: nothing to commit, so nothing changed either way.
   - :commit, a write transaction:
       class 40 (40000, a commit failed and rolled back, -913; 40001, a
@@ -189,7 +195,8 @@
       indeterminate."
   [phase wrote? state]
   (case phase
-    (:connect :role :body) :fail
+    :connect :fail
+    (:role :body) (if (= "TB910" state) :info :fail)
     :commit (cond (not wrote?)                          :fail
                   (nil? state)                          :info
                   (str/starts-with? state "40")         :fail

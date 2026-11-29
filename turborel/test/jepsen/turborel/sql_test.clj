@@ -8,6 +8,9 @@
     (doseq [phase [:connect :role :body]
             state [nil "08006" "08007" "40001" "TB911" "42000" "25000"]]
       (is (= :fail (sql/classify phase true state)) [phase state])))
+  (testing "a session whose database was opened again is in doubt"
+    (is (= :info (sql/classify :body true "TB910")))
+    (is (= :info (sql/classify :role false "TB910"))))
   (testing "a read-only commit changes nothing either way"
     (doseq [state [nil "08006" "08007" "TB920"]]
       (is (= :fail (sql/classify :commit false state)))))

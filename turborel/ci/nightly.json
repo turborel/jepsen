@@ -768,5 +768,35 @@
   "nodes": 7,
   "concurrency": "2n",
   "extra": ""
+ },
+ {
+  "id": "users-ser-kill",
+  "workload": "users",
+  "isolation": "serializable",
+  "nemesis": "kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "users-ser-lazyfs",
+  "workload": "users",
+  "isolation": "serializable",
+  "nemesis": "lazyfs",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "users-ser-partition-kill-primary",
+  "workload": "users",
+  "isolation": "serializable",
+  "nemesis": "partition,kill-primary",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
  }
 ]

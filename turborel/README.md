@@ -55,6 +55,7 @@ these guarantees:
 | `dirty` | Aborted and intermediate reads (G1a, G1b): values written by transactions rolled back on purpose, and values overwritten within one transaction, must never be read. |
 | `ids` | Sequence values (`NEXT VALUE FOR`) and identity values (`GENERATED ALWAYS AS IDENTITY`, read through `FINAL TABLE`): none acknowledged twice, none lost from the final read. |
 | `internal` | A transaction reads its own writes: a value written, then read; updated, then read again; then found by a predicate. |
+| `users` | Users and grants, kept in the catalog: `CREATE USER` and `GRANT` on the primary; each node asked, by its own address, for the users it knows (`INFORMATION_SCHEMA.USERS`); logins to each node as the users made. A node must never forget a user it listed, and at the end every node must list, and take a login of, every user whose `CREATE USER` was acknowledged. |
 | `replica-reads` | Reads on each client's own node, a backup as a rule. With `REPLICATION.READ_AFTER` set to the position of the client's last acknowledged write (`commitPosition`), a read must see that write; without it, a session's reads of a key must never go backwards. |
 
 `append` and `wr` take `--key-count`, `--min-txn-length`,
@@ -149,7 +150,8 @@ sent is `:fail`, whatever the failure: the server rolls back a session's
 transaction when the statement fails or the session ends. A COMMIT that
 fails is `:fail` for SQLSTATE class 40 (40000, 40001, 40002) and TB911, which
 roll it back, and `:info` for everything else: 08007, a commit in doubt, any
-other connection failure, a timeout. A read-only transaction is `:fail` if
+other connection failure, a timeout. TB910, which a session whose database
+was opened again under it is told, is `:info` wherever it comes. A read-only transaction is `:fail` if
 its commit fails, as it changed nothing. The op's `:error` holds the phase,
 SQLSTATE, SQLCODE and message; `:member` the member number of the node that
 served it.
@@ -205,7 +207,8 @@ mvn install:install-file -Dfile=turborel-jdbc-0.0.0.jar \
 
 **Indeterminacy.** An operation is `:fail` only when it certainly did not
 take effect: it failed before its COMMIT was sent, which rolls the
-transaction back, or its COMMIT was refused with SQLSTATE class 40 or TB911.
+transaction back (but for TB910, below), or its COMMIT was refused with
+SQLSTATE class 40 or TB911.
 A timeout, a lost connection, a commit in doubt (08007) or any other failure
 of a COMMIT is `:info`. After an `:info` Jepsen retires the process and opens
 a new client, and the suite drops the connection after any failure it cannot

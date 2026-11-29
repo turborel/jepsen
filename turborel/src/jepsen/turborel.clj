@@ -31,6 +31,7 @@
                                       [register :as register]
                                       [replica-reads :as replica-reads]
                                       [set :as set-workload]
+                                      [users :as users]
                                       [wr :as wr]])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -52,7 +53,8 @@
    :dirty         dirty/workload
    :ids           ids/workload
    :internal      internal/workload
-   :replica-reads replica-reads/workload})
+   :replica-reads replica-reads/workload
+   :users         users/workload})
 
 (def workload-keys
   "The keys of a workload map that are not test keys."
