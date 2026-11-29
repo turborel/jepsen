@@ -188,12 +188,25 @@
                     :log-message "Waiting for lazyfs to mount"}))
   lazyfs)
 
-(defn torn-occurrence
-  "The write of the log's first segment the torn write is made of, if this
-  node is the test's torn-write node."
-  [test node]
-  (when (and (:torn-write test) (= node (:torn-write-node test)))
-    (:torn-write-occurrence test)))
+(declare signal! start-node!)
+
+(defn tear-write!
+  "On this node: stops turboreld, flushes lazyfs's cache to its directory and
+  mounts it again with a split_write fault on the occurrence-th write of the
+  log to come, starts turboreld, and waits up to a minute for the write to
+  crash lazyfs. Returns whether it did."
+  [test db node occurrence]
+  (let [l (:lazyfs db)]
+    (c/su
+      (signal! "KILL")
+      (meh (lazyfs/checkpoint! l))
+      (meh (c/exec :fusermount :-uz (:dir l)))
+      (mount-lazyfs! l (torn-write-config l occurrence)))
+    (start-node! test db node false)
+    (loop [i 0]
+      (cond (not (c/su (lazyfs/mounted? l))) true
+            (< i 120)                        (do (Thread/sleep 500) (recur (inc i)))
+            :else                            false))))
 
 ;; Processes
 
@@ -354,9 +367,7 @@
     (mount-disk! test)
     (when lazyfs
       (lazyfs/install!)
-      (mount-lazyfs! lazyfs (if-let [n (torn-occurrence test node)]
-                              (torn-write-config lazyfs n)
-                              "")))
+      (mount-lazyfs! lazyfs ""))
     (c/su (c/exec :mkdir :-p data-dir))
     (when (:standalone test)
       ; A database kept in a directory and not replicated is given its
@@ -364,12 +375,7 @@
       (c/su (c/exec bin :--dir data-dir :user :add sql/user :--owner
                     :< password-file)))
     (start-node! test db node true)
-    (if (torn-occurrence test node)
-      ; The torn write may come, and crash lazyfs, as the group forms.
-      (try (await-port! 120000)
-           (catch Exception e
-             (warn "the torn-write node did not listen as it started:" (.getMessage e))))
-      (await-port! 120000))
+    (await-port! 120000)
     (check-clock! db node)
     (jepsen/synchronize test)
     (when (= node (first (:nodes test)))

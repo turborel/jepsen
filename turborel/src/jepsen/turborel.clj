@@ -123,21 +123,16 @@
         r))))
 
 (defn torn-write-checker
-  "Whether the torn write the test configured happened: lazyfs logs \"will
-  persist\" as it persists part of the write. Unknown if it never did, as the
-  run then tested nothing of it."
+  "Whether the torn write happened: the nemesis's :tear-write saw the torn
+  write crash lazyfs. Unknown if it never did, as the run then tested nothing
+  of it."
   []
   (reify checker/Checker
     (check [_ test history _]
-      (let [node (:torn-write-node test)
-            f    (store/path test node "lazyfs.log")
-            hit  (when (.exists f)
-                   (some #(re-find #"will persist" %) (line-seq (clojure.java.io/reader f))))]
-        {:valid?     (if hit true :unknown)
-         :node       node
-         :occurrence (:torn-write-occurrence test)
-         :fired      (boolean hit)
-         :line       hit}))))
+      (let [tears (filter #(and (= :tear-write (:f %)) (map? (:value %))) history)
+            fired (filter (comp :fired :value) tears)]
+        {:valid? (if (seq fired) true :unknown)
+         :tears  (mapv :value tears)}))))
 
 (defn generator
   "The test's generator: the workload's operations under the nemesis for the
@@ -186,7 +181,6 @@
                              :faketime (or (:faketime opts) (when clock? 1.5))
                              :torn-write torn?
                              :torn-write-node (when torn? (rand/nth (vec (:nodes opts))))
-                             :torn-write-occurrence (when torn? (+ 3000 (rand/long 6000)))
                              :seed     seed
                              :cert-dir cert-dir
                              :ca-file  (str cert-dir "/ca.pem")

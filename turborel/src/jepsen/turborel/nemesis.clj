@@ -188,6 +188,39 @@
                          :stop  #{:free-disk}
                          :color "#C5A0E9"}}}))
 
+;; A torn write
+
+(defn torn-write-package
+  "Once, half a minute or more into the run, a write of the log of the
+  test's torn-write node is torn: lazyfs mounted again with split_write on
+  one of its next 20 to 200 log writes."
+  [{:keys [faults db interval]}]
+  (let [needed? (:torn-write faults)]
+    {:generator (when needed?
+                  [(gen/sleep (+ 30 (rand/long 30)))
+                   (gen/once {:type :info, :f :tear-write})])
+     :nemesis   (reify
+                  n/Reflection
+                  (fs [_] #{:tear-write})
+
+                  n/Nemesis
+                  (setup! [this test] this)
+
+                  (invoke! [_ test op]
+                    (let [node       (:torn-write-node test)
+                          occurrence (+ 20 (rand/long 180))
+                          fired      (get (c/on-nodes test [node]
+                                                      (fn [t n] (db/tear-write! t db n occurrence)))
+                                          node)]
+                      (assoc op :value {:node node, :occurrence occurrence, :fired fired})))
+
+                  (teardown! [_ test]))
+     :perf      #{{:name  "torn write"
+                   :fs    #{:tear-write}
+                   :start #{}
+                   :stop  #{}
+                   :color "#E9A0D8"}}}))
+
 ;; The whole group restarted
 
 (defn restart-nemesis
@@ -513,6 +546,7 @@
                    [(partition-package sopts)
                     (disk-package sopts)
                     (restart-package sopts)
+                    (torn-write-package sopts)
                     (member-package sopts)]
                    [(nc/packet-package copts)
                     (nc/file-corruption-package copts)

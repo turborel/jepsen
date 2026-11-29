@@ -79,7 +79,7 @@ these guarantees:
 | `kill` | kills | SIGKILL of turboreld on one node, the primary, a majority or every node, then a restart |
 | `kill-primary` | primary killed | SIGKILL of the primary |
 | `lazyfs` | kills + lost un-fsynced writes | The data directory on [lazyfs](https://github.com/dsrhaslab/lazyfs); a kill also loses every write the node had not fsynced |
-| `torn-write` | a torn log write | The data directory on lazyfs on every node; on one node, chosen at random, one write to the log, between the 3000th and the 9000th, is split in three, its first part alone persisted, and lazyfs then crashes, as power lost mid-write would leave the file (lazyfs's `split_write`). The node is mounted again, and turboreld started, by the next start; the `torn-write` check is unknown if the write never came |
+| `torn-write` | a torn log write | The data directory on lazyfs on every node. Once, half a minute or more into the run, on one node chosen at random, turboreld is stopped and lazyfs mounted again with its `split_write` injection on one of the next 20 to 200 writes of the log: that write is split in three, its first part alone persisted, and lazyfs then crashes, as power lost mid-write would leave the file. turboreld is started at once, and again, with the directory mounted afresh, by the next start; the `torn-write` check is unknown unless the write came and crashed lazyfs |
 | `pause` | pauses | SIGSTOP of one node, the primary or a majority, then SIGCONT |
 | `pause-primary` | primary paused | SIGSTOP of the primary |
 | `clock` | clock jumps | Clocks bumped, strobed and reset (`jepsen.nemesis.time`); and, unless `--faketime` says otherwise, each node's turboreld run under libfaketime at `--faketime 1.5`, so the nodes' clocks differ though they share one kernel's. The `clock-skew` check verifies the skew reached turboreld |
@@ -321,7 +321,7 @@ that takes changes.
   a few minutes.
 - lazyfs 0.3.0, as the fork drives it, loses what was not fsynced on a
   kill, and tears one write by its `split_write` injection (`torn-write`),
-  configured before the mount: one write a run, on one node. Its `reorder`
+  configured by mounting lazyfs again: one write a run, on one node. Its `reorder`
   injection, and torn writes of the data files, are not wired yet.
 - Elle has no model of READ COMMITTED's snapshot per statement; the
   `statement-snapshot` workload checks it directly, by single statements
