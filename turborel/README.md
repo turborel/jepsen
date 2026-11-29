@@ -12,21 +12,54 @@ Replication. One node, the primary, takes changes; the backups serve reads
 of what they hold (see doc/operator/09-replication.md). The suite verifies
 these guarantees:
 
-- SERIALIZABLE transactions on the primary are strict serializable: the
-  primary confirms its view before it reads, so a replaced primary serves no
-  stale reads (see RULES.md D57).
+- Every isolation level gives what it promises, on the primary (see
+  doc/user/06-transactions.md); the suite runs each workload at each level,
+  by `--isolation`:
+
+  | Level | What it is | Checked as | Allowed, so expected |
+  |---|---|---|---|
+  | SERIALIZABLE | one snapshot, what it read checked again at commit (40001, TB911) | strict serializable: the primary confirms its view before it reads, so a replaced primary serves no stale reads (see RULES.md D57) | nothing |
+  | REPEATABLE READ | one snapshot, nothing checked at commit; a row two transactions would change refused to the second (TB911) | snapshot isolation: no G0, G1, G-single, lost update | write skew (G2-item), G2 over predicates |
+  | READ COMMITTED, the default | a snapshot for each statement | read committed: no G0, G1a, G1b, G1c | read skew, lost updates of values read then written back, G-single, G2, long fork |
+
+  A check of a property a level does not promise still runs, its result kept
+  in `results.edn`, but marked `:expected` with the reason, its own verdict
+  as `:would-be-valid?`, and it does not fail the test.
 - A commit returns once a majority holds it durably; no committed
   transaction is lost when any node, the primary included, is killed.
 - Backups serve reads of what they hold, which may be behind. The suite runs
   transactions on the primary only: each transaction first asks its node for
   its role (`INFORMATION_SCHEMA.REPLICAS`, its own row) and is refused unless
   the node is the primary.
+- A session on a backup whose `REPLICATION.READ_AFTER` names a commit's log
+  position reads that commit or later (see RULES.md D194); the
+  `replica-reads` workload, the one that reads backups, verifies it.
+- The group's members change by `ALTER DATABASE REPLICATION MEMBERS` on the
+  primary; a removed member serves nothing; a member number is never given
+  twice (see RULES.md D57).
 
 ### Workloads
 
 | Workload | What it checks |
 |---|---|
-| `append` | Elle's list-append (`jepsen.tests.cycle.append`): transactions of appends to and reads of lists kept as text in rows of several tables, checked as strict serializable, serializable and snapshot isolated, each by its own Elle run, so a failure shows which models hold. |
+| `append` | Elle's list-append (`jepsen.tests.cycle.append`): transactions of appends to and reads of lists kept as text in rows of several tables. Checked as strict serializable at SERIALIZABLE, snapshot isolation at REPEATABLE READ, read committed at READ COMMITTED; the stronger models are checked too, expected to break. Each model is its own Elle run, in `elle-<model>/`. |
+| `wr` | Elle's rw-register (`jepsen.tests.cycle.wr`): transactions of writes and reads of registers, checked under the same models. |
+| `bank` | Transfers between eight accounts whose total must never change, nor any balance go negative (`jepsen.tests.bank`). Half the transfers check the balance first; the others rely on the table's `CHECK (BALANCE >= 0)` to refuse an overdraft. Read-only transactions read the accounts by one SELECT, whose totals must hold at every level, or one SELECT each, whose totals READ COMMITTED may see torn (expected there). |
+| `register` | Single-key registers read, written and compare-and-set, checked linearizable by Knossos on independent keys (`jepsen.tests.linearizable-register`). The concurrency must be a multiple of twice the nodes. |
+| `set` | Inserts of unique integers, then one final read: every acknowledged insert must be there, and nothing never inserted (`jepsen.checker/set`). |
+| `set-full` | Inserts and reads all through the run, checked by `jepsen.checker/set-full` as linearizable: no element lost, none read late once known. |
+| `counter` | Increments of one row's counter and reads, each read within the bounds the increments acknowledged and attempted allow (`jepsen.checker/counter`). |
+| `long-fork` | Single-row inserts and reads of groups of rows, which must agree on one order of the inserts (`jepsen.tests.long-fork`); expected to break at READ COMMITTED, which reads each row in its own statement's snapshot. |
+| `monotonic` | Counters incremented by read-then-write transactions, and read: no two increments write one value (a lost update, checked on its own; expected at READ COMMITTED), no process sees a key go down, and no operation sees a key lower than one that completed before it began. |
+| `g2` | Adya's G2 through predicates (`jepsen.tests.adya`), outside what Elle checks: two transactions per key each read two empty tables by `WHERE K = ? AND MOD(V, 3) = 0` and insert a first row only if both are empty; at most one may commit. Expected to break below SERIALIZABLE. |
+| `dirty` | Aborted and intermediate reads (G1a, G1b): values written by transactions rolled back on purpose, and values overwritten within one transaction, must never be read. |
+| `ids` | Sequence values (`NEXT VALUE FOR`) and identity values (`GENERATED ALWAYS AS IDENTITY`, read through `FINAL TABLE`): none acknowledged twice, none lost from the final read. |
+| `internal` | A transaction reads its own writes: a value written, then read; updated, then read again; then found by a predicate. |
+| `replica-reads` | Reads on each client's own node, a backup as a rule. With `REPLICATION.READ_AFTER` set to the position of the client's last acknowledged write (`commitPosition`), a read must see that write; without it, a session's reads of a key must never go backwards. |
+
+`append` and `wr` take `--key-count`, `--min-txn-length`,
+`--max-txn-length`, `--max-writes-per-key`, `--table-count` and
+`--consistency-models`.
 
 ### Faults
 
@@ -73,10 +106,11 @@ Its inputs, by hand:
 |---|---|---|
 | `workload` | `append` | a workload, or `all` |
 | `nemesis` | `partition,kill` | the faults, as `--nemesis` takes them |
+| `isolation` | `serializable` | the isolation level, or `all` for each of the three |
 | `time_limit` | 300 | seconds of operations under faults |
 | `nodes` | 5 | DB nodes: 3, 5, 7 or 9 |
 | `concurrency` | `2n` | clients: a number, or a multiple of the nodes |
-| `extra` | | further options of `lein run test`, as `--rate 50 --key-count 20` |
+| `extra` | | further options of `lein run test`, as `--rate 50 --key-count 20`, `--routing pinned` or `--seed 1234` |
 | `image` | `ghcr.io/turborel/turborel:nightly` | the image turboreld and turborel are taken from |
 | `driver_ref` | `main` | the turborel-java commit, branch or tag the JDBC driver is built from |
 
@@ -162,15 +196,67 @@ mvn install:install-file -Dfile=turborel-jdbc-0.0.0.jar \
 | `--min-txn-length`, `--max-txn-length` | 1, 4 | operations in a transaction |
 | `--max-writes-per-key` | 32 | writes to a key before it is retired |
 | `--table-count` | 2 | tables the keys are spread over |
-| `--consistency-models` | `strict-serializable,serializable,snapshot-isolation` | the models Elle checks |
+| `--isolation` | `serializable` | the transactions' level: `read-committed`, `repeatable-read` or `serializable` |
+| `--routing` | `group` | `group`: each client's URL names every node, and the driver keeps the one taking changes; `pinned`: each client connects to its own node alone, and fails while that node is no primary |
+| `--consistency-models` | those of `--isolation` | the models Elle checks, in place of the level's |
+| `--seed` | the time | seeds `jepsen.random`; each run logs `Seed: N`, and the workflow's summary shows it |
+
+## Methodology
+
+**Indeterminacy.** An operation is `:fail` only when it certainly did not
+take effect: it failed before its COMMIT was sent, which rolls the
+transaction back, or its COMMIT was refused with SQLSTATE class 40 or TB911.
+A timeout, a lost connection, a commit in doubt (08007) or any other failure
+of a COMMIT is `:info`. After an `:info` Jepsen retires the process and opens
+a new client, and the suite drops the connection after any failure it cannot
+trust, so nothing of a session in doubt is reused. Every read waits at most
+`--socket-timeout` on the server, so a client never hangs on a partitioned
+node.
+
+**Retries.** The suite retries nothing a client asked for. turborel-jdbc
+does no retry, reconnect or replay of a statement: a lost connection fails
+every request after it, and the driver tries the URL's hosts only as it
+connects. Setup alone waits and tries again, and never runs a statement
+twice that may have taken effect.
+
+**Values.** Every value a workload writes is unique across all processes.
+Keys are spread over several tables, and reads are frequent, as Elle infers
+versions from reads. Internal consistency, lost updates, G1a and G1b, and
+write skew over a first write to an empty table each have a workload of
+their own, beside Elle's.
+
+**Routing.** By default each client's URL names every node, and turborel-jdbc
+keeps the one that takes changes; `--routing pinned` pins each client to one
+node. Either way a transaction first asks its node for its role and runs only
+on the primary.
+
+**Final phase.** At the end every fault is healed: partitions and packet
+faults removed, clocks reset, nodes resumed, disks freed, every member
+started. After `--recovery-time` the workload's final reads run until they
+succeed or `--final-time-limit` passes; a group that serves no final read in
+that time fails the `recovery` check, a liveness finding, kept apart from
+the safety checks. `set-full` tells a lost element from a late one by when
+reads stop seeing it.
+
+**Fault models.** Kills are SIGKILL; with `lazyfs` they also lose every
+write a node had not fsynced, at Turborel's default durability (LOG.DURABILITY
+DATA, unchanged). Partitions include non-transitive shapes (overlapping
+majorities, a bridge) and one-way ones. Corruption touches one node at a
+time, a minority. Clock faults change the clock every node shares in
+containers; `--faketime` gives each node its own.
+
+**Replay.** Each run is seeded (`--seed`), and its seed is in its log and
+the workflow's summary. An anomaly is checked by hand in the history before
+it is reported.
 
 ## How the group is set up
 
 Each node is given a configuration file (`turboreld.toml` in its store
 directory): `SERVER.TLS = REQUIRED`, its certificate and key, the replica
 settings `REPLICATION.REPLICA`, `REPLICATION.MEMBERS` and `REPLICATION.CA`,
-`TRANSACTION.ISOLATION = SERIALIZABLE`, and `LOCKS.WAIT` on with a 5 s
-timeout. The suite makes its own certificate authority and a certificate for
+and `LOCKS.WAIT` on with a 5 s timeout; every other setting, durability
+included, is Turborel's default. Each session sets its isolation level by
+JDBC's `setTransactionIsolation`. The suite makes its own certificate authority and a certificate for
 each node, its host name as the subject alternative name, for server and
 client authentication alike, as the members' mutual TLS needs. The group is
 created by starting every node over an empty directory with `--owner
@@ -188,3 +274,8 @@ that takes changes.
   skew and drift.
 - lazyfs is built from source on each node as the test sets up, which takes
   a few minutes.
+- Jepsen drives lazyfs only to lose what was not fsynced; torn writes are
+  not injected yet.
+- Elle has no model of READ COMMITTED's snapshot per statement; at that
+  level the suite checks read committed, and the bank, monotonic and
+  long-fork checks of what a single statement must see.

@@ -1,3 +1,772 @@
 [
-  {"id": "append-partition-kill", "workload": "append", "nemesis": "partition,kill", "time_limit": 300, "nodes": 5, "concurrency": "2n", "extra": ""}
+ {
+  "id": "append-ser-standard",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-rr-standard",
+  "workload": "append",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-rc-standard",
+  "workload": "append",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "wr-ser-standard",
+  "workload": "wr",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "wr-rr-standard",
+  "workload": "wr",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "wr-rc-standard",
+  "workload": "wr",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "bank-ser-standard",
+  "workload": "bank",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "bank-rr-standard",
+  "workload": "bank",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "bank-rc-standard",
+  "workload": "bank",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "register-ser-standard",
+  "workload": "register",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "register-rr-standard",
+  "workload": "register",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "register-rc-standard",
+  "workload": "register",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-ser-standard",
+  "workload": "set",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-rr-standard",
+  "workload": "set",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-rc-standard",
+  "workload": "set",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-full-ser-standard",
+  "workload": "set-full",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-full-rr-standard",
+  "workload": "set-full",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-full-rc-standard",
+  "workload": "set-full",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "counter-ser-standard",
+  "workload": "counter",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "counter-rr-standard",
+  "workload": "counter",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "counter-rc-standard",
+  "workload": "counter",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "long-fork-ser-standard",
+  "workload": "long-fork",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "long-fork-rr-standard",
+  "workload": "long-fork",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "long-fork-rc-standard",
+  "workload": "long-fork",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "monotonic-ser-standard",
+  "workload": "monotonic",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "monotonic-rr-standard",
+  "workload": "monotonic",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "monotonic-rc-standard",
+  "workload": "monotonic",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "g2-ser-standard",
+  "workload": "g2",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "g2-rr-standard",
+  "workload": "g2",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "g2-rc-standard",
+  "workload": "g2",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "dirty-ser-standard",
+  "workload": "dirty",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "dirty-rr-standard",
+  "workload": "dirty",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "dirty-rc-standard",
+  "workload": "dirty",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "ids-ser-standard",
+  "workload": "ids",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "ids-rr-standard",
+  "workload": "ids",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "ids-rc-standard",
+  "workload": "ids",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "internal-ser-standard",
+  "workload": "internal",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "internal-rr-standard",
+  "workload": "internal",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "internal-rc-standard",
+  "workload": "internal",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "replica-reads-ser-standard",
+  "workload": "replica-reads",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-partition",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-partition-primary",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition-primary",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-partition-ring",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition-ring",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-partition-one-way",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition-one-way",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-flap",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "flap",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-kill",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-kill-primary",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "kill-primary",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-lazyfs",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "lazyfs",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-pause",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-pause-primary",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "pause-primary",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-clock",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "clock",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-packet",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "packet",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-file-corruption",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "file-corruption",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-disk-full",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "disk-full",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-member",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "member",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-restart",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "restart",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-all",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-rc-lazyfs",
+  "workload": "append",
+  "isolation": "read-committed",
+  "nemesis": "lazyfs",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-rc-member",
+  "workload": "append",
+  "isolation": "read-committed",
+  "nemesis": "member",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-rc-all",
+  "workload": "append",
+  "isolation": "read-committed",
+  "nemesis": "all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-pinned",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--routing pinned"
+ },
+ {
+  "id": "append-rr-pinned",
+  "workload": "append",
+  "isolation": "repeatable-read",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--routing pinned"
+ },
+ {
+  "id": "append-rc-pinned",
+  "workload": "append",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--routing pinned"
+ },
+ {
+  "id": "append-ser-hot-keys",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--key-count 3 --max-txn-length 8 --max-writes-per-key 64"
+ },
+ {
+  "id": "append-ser-many-keys",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--key-count 50 --min-txn-length 2 --max-txn-length 2 --table-count 5"
+ },
+ {
+  "id": "append-ser-faketime",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--faketime 1.5"
+ },
+ {
+  "id": "wr-ser-lazyfs",
+  "workload": "wr",
+  "isolation": "serializable",
+  "nemesis": "lazyfs,partition",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "bank-ser-member",
+  "workload": "bank",
+  "isolation": "serializable",
+  "nemesis": "member,kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "bank-rc-lazyfs",
+  "workload": "bank",
+  "isolation": "read-committed",
+  "nemesis": "lazyfs",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "register-ser-primary",
+  "workload": "register",
+  "isolation": "serializable",
+  "nemesis": "partition-primary,kill-primary,pause-primary",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-ser-lazyfs",
+  "workload": "set",
+  "isolation": "serializable",
+  "nemesis": "lazyfs,partition",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "ids-ser-primary",
+  "workload": "ids",
+  "isolation": "serializable",
+  "nemesis": "partition-primary,kill-primary",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "replica-reads-ser-partition",
+  "workload": "replica-reads",
+  "isolation": "serializable",
+  "nemesis": "partition,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "monotonic-ser-clock",
+  "workload": "monotonic",
+  "isolation": "serializable",
+  "nemesis": "clock,partition",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "g2-ser-all",
+  "workload": "g2",
+  "isolation": "serializable",
+  "nemesis": "all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-3-nodes",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill",
+  "time_limit": 240,
+  "nodes": 3,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-7-nodes",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,member",
+  "time_limit": 240,
+  "nodes": 7,
+  "concurrency": "2n",
+  "extra": ""
+ }
 ]

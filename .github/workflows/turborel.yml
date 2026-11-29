@@ -15,6 +15,11 @@ on:
         description: "Faults, comma-separated (standard, all, none, or names; see turborel/README.md)"
         type: string
         default: partition,kill
+      isolation:
+        description: "Isolation level, or all for each of the three"
+        type: choice
+        options: [serializable, repeatable-read, read-committed, all]
+        default: serializable
       time_limit:
         description: "Seconds of operations under faults"
         type: number
@@ -80,6 +85,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           WORKLOAD: ${{ inputs.workload }}
           NEMESIS: ${{ inputs.nemesis }}
+          ISOLATION: ${{ inputs.isolation }}
           TIME_LIMIT: ${{ inputs.time_limit }}
           NODES: ${{ inputs.nodes }}
           CONCURRENCY: ${{ inputs.concurrency }}
@@ -94,12 +100,18 @@ jobs:
               else
                 workloads=$(jq -cn --arg w "$WORKLOAD" '[$w]')
               fi
-              matrix=$(jq -cn --argjson ws "$workloads" --arg n "$NEMESIS" \
-                --argjson t "$TIME_LIMIT" --argjson nodes "$NODES" \
+              if [ "$ISOLATION" = all ]; then
+                levels='["serializable","repeatable-read","read-committed"]'
+              else
+                levels=$(jq -cn --arg i "$ISOLATION" '[$i]')
+              fi
+              matrix=$(jq -cn --argjson ws "$workloads" --argjson is "$levels" \
+                --arg n "$NEMESIS" --argjson t "$TIME_LIMIT" --argjson nodes "$NODES" \
                 --arg c "$CONCURRENCY" --arg e "$EXTRA" \
-                '[$ws[] | {id: (. + "-" + ($n | gsub("[^a-z0-9-]"; "-"))),
-                           workload: ., nemesis: $n, time_limit: $t,
-                           nodes: $nodes, concurrency: $c, extra: $e}]') ;;
+                '[$ws[] as $w | $is[] as $i |
+                  {id: ($w + "-" + $i + "-" + ($n | gsub("[^a-z0-9-]"; "-"))),
+                   workload: $w, isolation: $i, nemesis: $n, time_limit: $t,
+                   nodes: $nodes, concurrency: $c, extra: $e}]') ;;
           esac
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "$matrix" | jq .
@@ -258,6 +270,7 @@ jobs:
         env:
           WORKLOAD: ${{ matrix.workload }}
           NEMESIS: ${{ matrix.nemesis }}
+          ISOLATION: ${{ matrix.isolation }}
           TIME_LIMIT: ${{ matrix.time_limit }}
           CONCURRENCY: ${{ matrix.concurrency }}
           EXTRA: ${{ matrix.extra }}
@@ -265,7 +278,7 @@ jobs:
           set +e
           # EXTRA is split into words on purpose: it holds further options.
           lein run test \
-            --workload "$WORKLOAD" --nemesis "$NEMESIS" \
+            --workload "$WORKLOAD" --nemesis "$NEMESIS" --isolation "$ISOLATION" \
             --time-limit "$TIME_LIMIT" --concurrency "$CONCURRENCY" \
             --nodes "$JEPSEN_NODES" --username root \
             --ssh-private-key "$HOME/.ssh/jepsen" \
@@ -284,6 +297,7 @@ jobs:
           ID: ${{ matrix.id }}
           WORKLOAD: ${{ matrix.workload }}
           NEMESIS: ${{ matrix.nemesis }}
+          ISOLATION: ${{ matrix.isolation }}
           CODE: ${{ steps.run.outputs.exit }}
         run: |
           mkdir -p store
@@ -301,10 +315,12 @@ jobs:
           if [ -n "$results" ]; then
             anomalies=$(grep -oE ':(G[0-9a-z-]+|lost-update|dirty-update|incompatible-order|duplicate-elements|cycle-search-timeout|internal|future-read|wrong-total|negative-value|lost|unexpected|duplicated)' "$results" | sort -u | tr '\n' ' ')
           fi
-          jq -n --arg id "$ID" --arg w "$WORKLOAD" --arg n "$NEMESIS" \
-            --arg v "$verdict" --arg a "$anomalies" \
+          seed=$(grep -oE 'Seed: [0-9]+' jepsen-run.log | head -1 | cut -d' ' -f2)
+          jq -n --arg id "$ID" --arg w "$WORKLOAD" --arg n "$NEMESIS" --arg i "$ISOLATION" \
+            --arg v "$verdict" --arg a "$anomalies" --arg s "$seed" \
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            '{id: $id, workload: $w, nemesis: $n, verdict: $v, anomalies: $a, run: $run}' \
+            '{id: $id, workload: $w, isolation: $i, nemesis: $n, verdict: $v,
+              anomalies: $a, seed: $s, run: $run}' \
             > "summary-$ID.json"
           cat "summary-$ID.json"
           # Jepsen names a test's directory by its start time, colons and
@@ -315,7 +331,7 @@ jobs:
           {
             echo "### $ID: $verdict"
             echo
-            echo "workload \`$WORKLOAD\`, nemesis \`$NEMESIS\`"
+            echo "workload \`$WORKLOAD\`, isolation \`$ISOLATION\`, nemesis \`$NEMESIS\`, seed \`$seed\` (replay with \`--seed $seed\`)"
             [ -n "$anomalies" ] && echo && echo "anomalies: \`$anomalies\`"
             echo
             echo '```'
@@ -358,9 +374,9 @@ jobs:
           {
             echo "## Turborel Jepsen results"
             echo
-            echo "| Test | Workload | Nemesis | Verdict | Anomalies |"
-            echo "|---|---|---|---|---|"
-            jq -r -s 'sort_by(.id)[] | "| \(.id) | \(.workload) | `\(.nemesis)` | \(.verdict) | \(.anomalies) |"' summaries/*.json
+            echo "| Test | Workload | Isolation | Nemesis | Verdict | Anomalies found, expected ones included | Seed |"
+            echo "|---|---|---|---|---|---|---|"
+            jq -r -s 'sort_by(.id)[] | "| \(.id) | \(.workload) | \(.isolation) | `\(.nemesis)` | \(.verdict) | \(.anomalies) | \(.seed) |"' summaries/*.json
             echo
             echo "Each test's store is the artifact store-<test> of [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -3,16 +3,18 @@
   and the classification of failures into definite (:fail) and indeterminate
   (:info) outcomes.
 
-  Every workload's transaction runs here, at SERIALIZABLE, autocommit off. Its
-  first statement asks the node it reached for its own role in the replica
-  group (INFORMATION_SCHEMA.REPLICAS, IS_SELF = 'YES'), and a node that is not
+  Every workload's transaction runs here, at the test's isolation level
+  (jepsen.turborel.isolation), autocommit off. Its first statement asks the
+  node it reached for its own role in the replica group
+  (INFORMATION_SCHEMA.REPLICAS, IS_SELF = 'YES'), and a node that is not
   PRIMARY is refused before anything else runs: a backup serves reads of what
   it holds, which may be behind (see doc/operator/09-replication.md), and the
-  workloads verify the primary's guarantees. The replica-reads workload reads backups on
-  purpose, by `node-connect!` and `run-on-backup!`."
+  workloads verify the primary's guarantees. The replica-reads workload reads
+  backups on purpose, through connections of its own."
   (:require [clojure.string :as str]
             [clojure.tools.logging :refer [info warn]]
-            [jepsen.util :as util])
+            [jepsen.util :as util]
+            [jepsen.turborel.isolation :as isolation])
   (:import (java.sql Connection
                      DriverManager
                      PreparedStatement
@@ -73,12 +75,14 @@
 
 (defn open!
   "Opens a connection to url, its reads bounded by the test's
-  :socket-timeout (ms), at SERIALIZABLE with autocommit off."
+  :socket-timeout (ms), at the test's :isolation level (SERIALIZABLE if it
+  names none) with autocommit off."
   ^Connection [test url]
   (let [conn (DriverManager/getConnection url (props))]
     (try
       (.setNetworkTimeout conn direct-executor (:socket-timeout test 10000))
-      (.setTransactionIsolation conn Connection/TRANSACTION_SERIALIZABLE)
+      (.setTransactionIsolation conn (isolation/jdbc-level
+                                       (:isolation test :serializable)))
       (.setAutoCommit conn false)
       conn
       (catch Throwable t
@@ -228,15 +232,22 @@
 ;; Clients' connections
 
 (defn conn-state
-  "A client's connection holder: an atom of an open connection or nil."
-  []
-  (atom nil))
+  "A client's connection holder: an atom of an open connection or nil,
+  for a client of node."
+  ([] (conn-state nil))
+  ([node] (atom nil :meta {:node node})))
 
 (defn conn!
-  "The open connection of holder, made to the group's primary if none is."
+  "The open connection of holder, made if none is: to the group, keeping the
+  node that takes changes, or with --routing pinned to the client's own node
+  alone, whatever its role."
   ^Connection [holder test]
   (or @holder
-      (reset! holder (open! test (group-url test)))))
+      (reset! holder
+              (let [node (:node (meta holder))]
+                (open! test (if (and node (= :pinned (:routing test)))
+                              (node-url test node)
+                              (group-url test)))))))
 
 (defn drop-conn!
   [holder]
@@ -271,7 +282,7 @@
     (assoc op :type type, :error (error-of phase t))))
 
 (defn txn!
-  "Runs (body conn) as one SERIALIZABLE transaction on the primary, for op,
+  "Runs (body conn) as one transaction on the primary, for op,
   and returns op completed: :ok with (body conn)'s value as :value, or the
   failure classified. wrote? says whether the transaction may write, so an
   indeterminate commit is :info. A map body result with ::value is taken as

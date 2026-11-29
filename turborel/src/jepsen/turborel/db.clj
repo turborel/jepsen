@@ -27,7 +27,8 @@
                     [util :as util :refer [meh]]]
             [jepsen.control.util :as cu]
             [jepsen.turborel [certs :as certs]
-                             [sql :as sql]]))
+                             [sql :as sql]]
+            [clj-commons.slingshot :refer [try+]]))
 
 (def replication-port 7423)
 
@@ -90,9 +91,6 @@
        "SHUTDOWN_TIMEOUT_MS = 5_000\n"
        "IDLE_IN_TRANSACTION_TIMEOUT_MS = 60_000\n"
        "\n"
-       "[TRANSACTION]\n"
-       "ISOLATION = \"SERIALIZABLE\"\n"
-       "\n"
        "[LOCKS]\n"
        "WAIT = " (if (:lock-wait test true) "true" "false") "\n"
        "TIMEOUT_MS = 5_000\n"
@@ -150,6 +148,17 @@
 
 ;; Processes
 
+(defn signal!
+  "Sends signal (as pkill names it: KILL, TERM, STOP, CONT) to every process
+  named turboreld. pkill -x matches the process's name, not its command line,
+  so neither the shell running it nor another command that mentions the name
+  is signalled."
+  [signal]
+  (c/su
+    (try+ (c/exec :pkill (str "-" signal) :-x "turboreld")
+          ; No process matched
+          (catch [:exit 1] _ nil))))
+
 (defn running?
   []
   (try (c/exec :pgrep :-x "turboreld") true
@@ -186,7 +195,7 @@
 (defn kill-node!
   [db]
   (c/su
-    (cu/grepkill! :kill "turboreld")
+    (signal! "KILL")
     (meh (c/exec :rm :-f pid-file))
     (when-let [l (:lazyfs db)]
       (lazyfs/lose-unfsynced-writes! l))
@@ -197,14 +206,14 @@
   the database; then kills it."
   [db]
   (c/su
-    (cu/grepkill! :term "turboreld")
+    (signal! "TERM")
     (loop [i 0]
       (when (and (running?) (< i 60))
         (Thread/sleep 500)
         (recur (inc i))))
     (when (running?)
       (warn "turboreld did not stop within 30 s of SIGTERM; killing it")
-      (cu/grepkill! :kill "turboreld"))
+      (signal! "KILL"))
     (meh (c/exec :rm :-f pid-file))
     :stopped))
 
@@ -275,7 +284,7 @@
 
   (teardown! [db test node]
     (c/su
-      (meh (cu/grepkill! :kill "turboreld"))
+      (meh (signal! "KILL"))
       (meh (c/exec :rm :-f pid-file))
       (when lazyfs (meh (lazyfs/umount! lazyfs)))
       (meh (c/exec :rm :-f fill-file))
@@ -304,11 +313,11 @@
 
   db/Pause
   (pause! [db test node]
-    (c/su (cu/grepkill! :stop "turboreld"))
+    (signal! "STOP")
     :paused)
 
   (resume! [db test node]
-    (c/su (cu/grepkill! :cont "turboreld"))
+    (signal! "CONT")
     :resumed)
 
   db/Primary

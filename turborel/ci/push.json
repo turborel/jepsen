@@ -1,3 +1,22 @@
 [
-  {"id": "append-partition-kill", "workload": "append", "nemesis": "partition,kill", "time_limit": 300, "nodes": 5, "concurrency": "2n", "extra": ""}
+ {
+  "id": "append-ser-partition-kill",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill",
+  "time_limit": 300,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-rc-partition-kill",
+  "workload": "append",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill",
+  "time_limit": 300,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ }
 ]

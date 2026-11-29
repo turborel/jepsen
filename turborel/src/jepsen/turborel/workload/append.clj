@@ -3,13 +3,13 @@
   of several tables, its list the comma-separated text of a CHARACTER VARYING
   column. An append is an UPDATE concatenating to the row, or an INSERT if the
   key has no row yet; a read is a SELECT by the key. A transaction of several
-  such statements runs at SERIALIZABLE on the primary.
+  such statements runs on the primary, at the test's isolation level.
 
-  The history is checked under each consistency model of
-  :consistency-models, each in a directory elle-<model> of its own, so a
-  run says where the guarantees break: strict serializability (what
-  SERIALIZABLE on the primary gives), serializability, and snapshot isolation
-  as a lower bound."
+  The history is checked, each model in a directory elle-<model> of its own,
+  under the models the test's isolation level guarantees: strict
+  serializability at SERIALIZABLE, snapshot isolation at REPEATABLE READ,
+  read committed at READ COMMITTED (jepsen.turborel.isolation). The stronger
+  models are checked too, their failures kept but expected."
   (:require [clojure.string :as str]
             [clojure.tools.logging :refer [info]]
             [elle.list-append :as la]
@@ -17,7 +17,8 @@
                     [client :as client]
                     [store :as store]]
             [jepsen.tests.cycle.append :as append]
-            [jepsen.turborel.sql :as sql]))
+            [jepsen.turborel [isolation :as isolation]
+                             [sql :as sql]]))
 
 (defn table
   [test k]
@@ -57,7 +58,7 @@
 (defrecord Client [conn]
   client/Client
   (open! [this test node]
-    (assoc this :conn (sql/conn-state)))
+    (assoc this :conn (sql/conn-state node)))
 
   (setup! [this test]
     (sql/create-tables! test (tables test)))
@@ -86,17 +87,27 @@
                                                  (str "elle-" (name model)))))
                 history))))
 
+
+(defn models-checker
+  "Elle's checks under the models the test's isolation level must satisfy,
+  or those --consistency-models names; and, kept but expected to break, the
+  stronger ones the level does not promise. model-checker makes one."
+  [opts model-checker]
+  (let [{:keys [required informational]}
+        (if-let [ms (seq (:consistency-models opts))]
+          {:required ms, :informational {}}
+          (isolation/elle-models (:isolation opts :serializable)))]
+    (checker/compose
+      (merge (into {} (map (fn [m] [m (model-checker m)]) required))
+             (into {} (map (fn [[m why]] [m (isolation/expected (model-checker m) why)])
+                           informational))))))
+
 (defn workload
   [opts]
-  (let [models (:consistency-models opts [:strict-serializable
-                                          :serializable
-                                          :snapshot-isolation])
-        eopts  {:key-count          (:key-count opts 10)
+  (let [eopts  {:key-count          (:key-count opts 10)
                 :min-txn-length     (:min-txn-length opts 1)
                 :max-txn-length     (:max-txn-length opts 4)
                 :max-writes-per-key (:max-writes-per-key opts 32)}]
     (assoc (append/test eopts)
            :client  (Client. nil)
-           :checker (checker/compose
-                      (into {} (map (fn [m] [m (model-checker eopts m)])
-                                    models))))))
+           :checker (models-checker opts (partial model-checker eopts)))))

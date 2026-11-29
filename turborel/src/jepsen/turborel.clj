@@ -11,13 +11,27 @@
             [jepsen [checker :as checker]
                     [cli :as cli]
                     [generator :as gen]
+                    [history :as h]
                     [net :as net]
                     [tests :as tests]]
             [jepsen.checker.timeline :as timeline]
             [jepsen.os.debian :as debian]
             [jepsen.turborel [db :as db]
+                             [isolation :as isolation]
                              [nemesis :as nemesis]]
-            [jepsen.turborel.workload [append :as append]])
+            [jepsen.turborel.workload [append :as append]
+                                      [bank :as bank]
+                                      [counter :as counter]
+                                      [dirty :as dirty]
+                                      [g2 :as g2]
+                                      [ids :as ids]
+                                      [internal :as internal]
+                                      [long-fork :as long-fork]
+                                      [monotonic :as monotonic]
+                                      [register :as register]
+                                      [replica-reads :as replica-reads]
+                                      [set :as set-workload]
+                                      [wr :as wr]])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -25,7 +39,24 @@
   "Every workload, by name, each a function of the options to a map of
   :client, :generator, :checker, and optionally :final-generator and
   :wrap-generator."
-  {:append append/workload})
+  {:append        append/workload
+   :wr            wr/workload
+   :bank          bank/workload
+   :register      register/workload
+   :set           set-workload/workload
+   :set-full      set-workload/full-workload
+   :counter       counter/workload
+   :long-fork     long-fork/workload
+   :monotonic     monotonic/workload
+   :g2            g2/workload
+   :dirty         dirty/workload
+   :ids           ids/workload
+   :internal      internal/workload
+   :replica-reads replica-reads/workload})
+
+(def workload-keys
+  "The keys of a workload map that are not test keys."
+  [:client :generator :final-generator :wrap-generator :checker])
 
 (def default-workload :append)
 
@@ -36,6 +67,27 @@
   (reify checker/Checker
     (check [_ test history opts]
       (assoc (checker/check c test history opts) :valid? true))))
+
+(defn recovery-checker
+  "Liveness once every fault is healed: the workload's final operations
+  must complete. Counts the client ops after the nemesis's last op, the
+  final start of every member; with none :ok among them, the group did not
+  recover within --recovery-time and --final-time-limit."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [last-nemesis (->> history
+                              (filter #(= :nemesis (:process %)))
+                              last
+                              :index)
+            after        (->> (h/client-ops history)
+                              (filter #(and last-nemesis (< last-nemesis (:index %))))
+                              (remove #(= :invoke (:type %))))
+            oks          (filter #(= :ok (:type %)) after)]
+        {:valid?      (boolean (seq oks))
+         :final-ops   (count after)
+         :final-ok    (count oks)
+         :final-types (frequencies (map :type after))}))))
 
 (defn generator
   "The test's generator: the workload's operations under the nemesis for the
@@ -70,7 +122,12 @@
   (let [workload-name (:workload opts)
         faults        (:faults opts)
         cert-dir      (or (:cert-dir opts) (temp-dir "turborel-certs"))
+        ; Jepsen seeds jepsen.random with :seed; one is always chosen here,
+        ; so it is kept in the store and a run can be replayed by --seed.
+        seed          (or (:seed opts) (System/currentTimeMillis))
+        _             (info "Seed:" seed)
         opts          (assoc opts
+                             :seed     seed
                              :cert-dir cert-dir
                              :ca-file  (str cert-dir "/ca.pem")
                              :lazyfs   (or (:lazyfs opts) (contains? faults :lazyfs))
@@ -82,10 +139,14 @@
                                         :interval (:nemesis-interval opts)})]
     (merge tests/noop-test
            opts
+           ; Keys a workload gives the test, as bank's :accounts.
+           (apply dissoc workload workload-keys)
            {:name      (str "turborel " (name workload-name) " "
+                            (name (:isolation opts :serializable)) " "
                             (if (seq faults)
                               (str/join "," (map name (sort faults)))
-                              "none"))
+                              "none")
+                            (when (= :pinned (:routing opts)) " pinned"))
             :os        debian/os
             :db        db
             :net       net/iptables
@@ -103,7 +164,10 @@
                                                 #"panicked at|RUST_BACKTRACE"
                                                 "stdout.log")}
                            (contains? faults :member)
-                           (assoc :members (nemesis/member-checker))))})))
+                           (assoc :members (nemesis/member-checker))
+
+                           (:final-generator workload)
+                           (assoc :recovery (recovery-checker))))})))
 
 (def cli-opts
   "Options beyond Jepsen's own."
@@ -182,9 +246,18 @@
     :default  2
     :parse-fn parse-long]
 
-   [nil "--consistency-models MODELS" "Elle's models to check each history against, comma-separated."
-    :default  [:strict-serializable :serializable :snapshot-isolation]
-    :parse-fn (fn [s] (mapv keyword (str/split s #",")))]])
+   [nil "--consistency-models MODELS" "Elle's models to check each history against, comma-separated, in place of those of --isolation."
+    :parse-fn (fn [s] (mapv keyword (str/split s #",")))]
+
+   [nil "--isolation LEVEL" "The transactions' isolation level: read-committed, repeatable-read or serializable."
+    :default  :serializable
+    :parse-fn keyword
+    :validate [isolation/levels "Must be read-committed, repeatable-read or serializable"]]
+
+   [nil "--routing HOW" "group: every client connects through every node's address, keeping the one that takes changes; pinned: each client connects to its own node alone."
+    :default  :group
+    :parse-fn keyword
+    :validate [#{:group :pinned} "Must be group or pinned"]]])
 
 (defn -main
   [& args]
