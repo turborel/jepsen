@@ -21,6 +21,7 @@
                              [nemesis :as nemesis]]
             [jepsen.turborel.workload [append :as append]
                                       [bank :as bank]
+                                      [close :as close]
                                       [counter :as counter]
                                       [dirty :as dirty]
                                       [g2 :as g2]
@@ -54,7 +55,8 @@
    :ids           ids/workload
    :internal      internal/workload
    :replica-reads replica-reads/workload
-   :users         users/workload})
+   :users         users/workload
+   :close         close/workload})
 
 (def workload-keys
   "The keys of a workload map that are not test keys."
@@ -255,6 +257,11 @@
     :default  :serializable
     :parse-fn keyword
     :validate [isolation/levels "Must be read-committed, repeatable-read or serializable"]]
+
+   [nil "--commit-at-end ON-OFF" "SESSION.COMMIT_AT_END of every session: on, the server's default, or off."
+    :default  :on
+    :parse-fn keyword
+    :validate [#{:on :off} "Must be on or off"]]
 
    [nil "--routing HOW" "group: every client connects through every node's address, keeping the one that takes changes; pinned: each client connects to its own node alone."
     :default  :group

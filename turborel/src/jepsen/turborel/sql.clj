@@ -81,16 +81,17 @@
   :socket-timeout (ms), at the test's :isolation level (SERIALIZABLE if it
   names none) with autocommit off.
 
-  The session is set SESSION.COMMIT_AT_END OFF. By default a transaction open
-  as its session ends is committed (ON, after X3.135-1986), and
-  turborel-jdbc's Connection.close ends the session; so a connection closed
-  after a failure would commit what the transaction had done, which the
-  history records as :fail."
+  SESSION.COMMIT_AT_END is the server's, ON, unless the test's
+  :commit-at-end says :off. Either way Connection.close rolls an open
+  transaction back: turborel-jdbc sends ROLLBACK before it ends the session,
+  or drops the connection unterminated if the ROLLBACK fails, which the
+  server rolls back."
   ^Connection [test url]
   (let [conn (DriverManager/getConnection url (props test))]
     (try
-      (with-open [st (.createStatement conn)]
-        (.execute st "SET SESSION.COMMIT_AT_END = 'OFF'"))
+      (when (= :off (:commit-at-end test))
+        (with-open [st (.createStatement conn)]
+          (.execute st "SET SESSION.COMMIT_AT_END = 'OFF'")))
       (.setNetworkTimeout conn direct-executor (:socket-timeout test 10000))
       (.setTransactionIsolation conn (isolation/jdbc-level
                                        (:isolation test :serializable)))

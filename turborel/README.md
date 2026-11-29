@@ -56,6 +56,7 @@ these guarantees:
 | `ids` | Sequence values (`NEXT VALUE FOR`) and identity values (`GENERATED ALWAYS AS IDENTITY`, read through `FINAL TABLE`): none acknowledged twice, none lost from the final read. |
 | `internal` | A transaction reads its own writes: a value written, then read; updated, then read again; then found by a predicate. |
 | `users` | Users and grants, kept in the catalog: `CREATE USER` and `GRANT` on the primary; each node asked, by its own address, for the users it knows (`INFORMATION_SCHEMA.USERS`); logins to each node as the users made. A node must never forget a user it listed, and at the end every node must list, and take a login of, every user whose `CREATE USER` was acknowledged. |
+| `close` | A transaction whose statement failed with TB911 (a lock wait past its session's 200 ms `LOCKS.TIMEOUT_MS`), then closed, with or without a ROLLBACK that fails first: its insert must never be committed. |
 | `replica-reads` | Reads on each client's own node, a backup as a rule. With `REPLICATION.READ_AFTER` set to the position of the client's last acknowledged write (`commitPosition`), a read must see that write; without it, a session's reads of a key must never go backwards. |
 
 `append` and `wr` take `--key-count`, `--min-txn-length`,
@@ -199,6 +200,7 @@ mvn install:install-file -Dfile=turborel-jdbc-0.0.0.jar \
 | `--max-writes-per-key` | 32 | writes to a key before it is retired |
 | `--table-count` | 2 | tables the keys are spread over |
 | `--isolation` | `serializable` | the transactions' level: `read-committed`, `repeatable-read` or `serializable` |
+| `--commit-at-end` | `on` | every session's `SESSION.COMMIT_AT_END`: `on`, the server's default, or `off` |
 | `--routing` | `group` | `group`: each client's URL names every node, and the driver keeps the one taking changes; `pinned`: each client connects to its own node alone, and fails while that node is no primary |
 | `--consistency-models` | those of `--isolation` | the models Elle checks, in place of the level's |
 | `--seed` | the time | seeds `jepsen.random`; each run logs `Seed: N`, and the workflow's summary shows it |
@@ -212,11 +214,13 @@ SQLSTATE class 40 or TB911.
 A timeout, a lost connection, a commit in doubt (08007) or any other failure
 of a COMMIT is `:info`. After an `:info` Jepsen retires the process and opens
 a new client, and the suite drops the connection after any failure it cannot
-trust, so nothing of a session in doubt is reused. Each session sets
-`SESSION.COMMIT_AT_END` OFF: by default a transaction still open as its
-session ends is committed, and turborel-jdbc's `Connection.close` ends the
-session, so a connection closed after a failure would commit what the
-history records as `:fail`. Every read waits at most
+trust, so nothing of a session in doubt is reused. Sessions keep the server's
+`SESSION.COMMIT_AT_END`, ON, which commits a transaction still open as its
+session ends; `--commit-at-end off` sets it OFF, as a matrix axis.
+`Connection.close` rolls an open transaction back either way: turborel-jdbc
+sends ROLLBACK before it ends the session, or, if the ROLLBACK fails, drops
+the connection unterminated, which the server rolls back. The `close`
+workload checks exactly that case. Every read waits at most
 `--socket-timeout` on the server, so a client never hangs on a partitioned
 node.
 

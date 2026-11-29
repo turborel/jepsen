@@ -798,5 +798,45 @@
   "nodes": 5,
   "concurrency": "2n",
   "extra": ""
+ },
+ {
+  "id": "close-ser-none",
+  "workload": "close",
+  "isolation": "serializable",
+  "nemesis": "none",
+  "time_limit": 120,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "close-ser-standard",
+  "workload": "close",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-standard-commit-at-end-off",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--commit-at-end off"
+ },
+ {
+  "id": "append-rc-standard-commit-at-end-off",
+  "workload": "append",
+  "isolation": "read-committed",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--commit-at-end off"
  }
 ]
