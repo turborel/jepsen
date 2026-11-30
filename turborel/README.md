@@ -82,7 +82,8 @@ own timeouts do not share, so a process's timed waits never end.
 `--faketime-monotonic fake` fakes it all the same. `packet`
 delays, drops, duplicates and reorders packets. `file-corruption` flips
 bits in and truncates one node's files. `disk-full` fills one node's data
-file system. `member` removes and adds members by `ALTER DATABASE
+file system, and `disk-full-majority` a majority's, the primary's among them,
+each until its turboreld fails a write. `member` removes and adds members by `ALTER DATABASE
 REPLICATION MEMBERS` and offers a used member number again. `restart`
 restarts the whole group. `standard` is `partition,kill,pause`, and `all`
 is everything.

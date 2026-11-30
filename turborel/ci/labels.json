@@ -43,7 +43,8 @@
   "disk-full": "full disk",
   "member": "membership changes",
   "restart": "cluster restarts",
-  "torn-write": "a torn log write"
+  "torn-write": "a torn log write",
+  "disk-full-majority": "full disks on a majority, the primary's among them"
  },
  "anomalies": {
   "G-single-item-realtime": "stale read: a transaction missed one that finished before it began",

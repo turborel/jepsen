@@ -39,6 +39,7 @@
     :packet             ; latency, loss, duplication and reordering (tc netem)
     :file-corruption    ; bit flips in a node's data files, its log's files truncated
     :disk-full          ; a node's data file system filled
+    :disk-full-majority ; a majority's, the primary's among them, each until it fails a write
     :member             ; a member removed, a node added under a new number, a number reused (refused)
     :restart})          ; the whole group stopped by SIGTERM and started, or restarted node by node
 
@@ -153,11 +154,42 @@
   (c/su (meh (c/exec :rm :-f db/fill-file)))
   :freed)
 
+(defn enospc-count
+  "How many writes turboreld has logged failing for want of space."
+  []
+  (c/su (or (meh (parse-long (str/trim (c/exec :grep :-c "No space left" db/log-file))))
+            0)))
+
+(defn fill-majority!
+  "Fills the data file systems of a majority of the members, the primary
+  among them, and holds each full until its turboreld logs a write failed
+  for want of space, or 30 s pass; then frees them. Returns, for each node,
+  what was filled and whether a write failed."
+  [test db]
+  (let [members (vec (keys (:members @(:state db))))
+        primary (db/primary test db)
+        others  (rand/shuffle (remove #{primary} members))
+        nodes   (vec (take (inc (quot (count members) 2))
+                           (if primary (cons primary others) others)))
+        before  (c/on-nodes test nodes (fn [_ _] (enospc-count)))
+        filled  (c/on-nodes test nodes (fn [_ _] (fill-disk!)))
+        failed  (c/on-nodes test nodes
+                            (fn [_ node]
+                              (loop [i 0]
+                                (cond (< (get before node 0) (enospc-count)) true
+                                      (< i 60) (do (Thread/sleep 500) (recur (inc i)))
+                                      :else false))))]
+    (c/on-nodes test nodes (fn [_ _] (free-disk!)))
+    (into (sorted-map)
+          (map (fn [n] [n (assoc (get filled n) :write-failed (get failed n)
+                                 :primary (= n primary))]))
+          nodes)))
+
 (defn disk-nemesis
   [db]
   (reify
     n/Reflection
-    (fs [_] #{:fill-disk :free-disk})
+    (fs [_] #{:fill-disk :free-disk :fill-disk-majority})
 
     n/Nemesis
     (setup! [this test] this)
@@ -167,25 +199,31 @@
         :fill-disk (let [nodes (nc/db-nodes test db (:value op))]
                      (assoc op :value (c/on-nodes test nodes
                                                   (fn [_ _] (fill-disk!)))))
-        :free-disk (assoc op :value (c/on-nodes test (fn [_ _] (free-disk!))))))
+        :free-disk (assoc op :value (c/on-nodes test (fn [_ _] (free-disk!))))
+        :fill-disk-majority (assoc op :value (fill-majority! test db))))
 
     (teardown! [_ test]
       (meh (c/on-nodes test (fn [_ _] (free-disk!)))))))
 
 (defn disk-package
   [{:keys [faults db interval]}]
-  (let [needed? (:disk-full faults)
+  (let [needed? (or (:disk-full faults) (:disk-full-majority faults))
         fill    (fn [_ _] {:type :info, :f :fill-disk
                            :value (rand/nth [:one :primaries :minority])})
-        free    {:type :info, :f :free-disk, :value :all}]
-    {:generator       (when needed?
-                        (->> (gen/flip-flop fill (gen/repeat free))
-                             (gen/stagger interval)))
+        free    {:type :info, :f :free-disk, :value :all}
+        one     (->> (gen/flip-flop fill (gen/repeat free))
+                     (gen/stagger interval))
+        major   (->> (gen/repeat {:type :info, :f :fill-disk-majority})
+                     (gen/stagger (* 3 interval)))]
+    {:generator       (cond (and (:disk-full faults) (:disk-full-majority faults)) (gen/any one major)
+                            (:disk-full faults)          one
+                            (:disk-full-majority faults) major)
      :final-generator (when needed? free)
      :nemesis         (disk-nemesis db)
      :perf            #{{:name  "disk"
                          :start #{:fill-disk}
                          :stop  #{:free-disk}
+                         :fs    #{:fill-disk-majority}
                          :color "#C5A0E9"}}}))
 
 ;; A torn write

@@ -928,5 +928,15 @@
   "nodes": 5,
   "concurrency": "2n",
   "extra": ""
+ },
+ {
+  "id": "append-ser-disk-full-majority",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "disk-full-majority",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
  }
 ]

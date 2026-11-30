@@ -190,7 +190,8 @@
                              :cert-dir cert-dir
                              :ca-file  (str cert-dir "/ca.pem")
                              :lazyfs   (or (:lazyfs opts) (contains? faults :lazyfs) torn?)
-                             :disk-full (contains? faults :disk-full))
+                             :disk-full (or (contains? faults :disk-full)
+                                            (contains? faults :disk-full-majority)))
         db            (db/db opts)
         workload      ((workloads workload-name) opts)
         pkg           (nemesis/package {:db       db
