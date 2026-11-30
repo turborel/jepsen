@@ -157,8 +157,9 @@
 (defn enospc-count
   "How many writes turboreld has logged failing for want of space."
   []
-  (c/su (or (meh (parse-long (str/trim (c/exec :grep :-c "No space left" db/log-file))))
-            0)))
+  ; grep exits 1, counting none.
+  (c/su (try (parse-long (str/trim (c/exec :grep :-c "No space left" db/log-file)))
+             (catch Exception _ 0))))
 
 (defn fill-majority!
   "Fills the data file systems of a majority of the members, the primary
