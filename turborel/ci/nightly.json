@@ -948,5 +948,65 @@
   "nodes": 5,
   "concurrency": "2n",
   "extra": ""
+ },
+ {
+  "id": "spread-ser-partition-kill-pause",
+  "workload": "spread",
+  "isolation": "serializable",
+  "nemesis": "partition,kill,pause",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "read-only-ser-partition-kill-restart",
+  "workload": "read-only",
+  "isolation": "serializable",
+  "nemesis": "partition,kill-primary,restart",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "storage-limit-ser-kill",
+  "workload": "storage-limit",
+  "isolation": "serializable",
+  "nemesis": "kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-ser-switchover-partition",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "switchover,partition",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-ser-seed",
+  "workload": "set",
+  "isolation": "serializable",
+  "nemesis": "seed",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "databases-ser-kill",
+  "workload": "databases",
+  "isolation": "serializable",
+  "nemesis": "kill",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
  }
 ]

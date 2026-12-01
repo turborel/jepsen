@@ -47,13 +47,16 @@
 
 (defn group-url
   "A URL naming every node, which the driver tries in an order drawn at random,
-  keeping the one that takes changes (target=read-write)."
-  [test]
-  (str "jdbc:turborel://"
-       (str/join "," (map #(str % ":" client-port) (:nodes test)))
-       "/?"
-       (str/join "&" (concat (base-params test)
-                             ["target=read-write" "load_balance=random"]))))
+  keeping the one that takes changes (target=read-write); of the server's
+  one database, or of the one named database names, where a server serves
+  several."
+  ([test] (group-url test nil))
+  ([test database]
+    (str "jdbc:turborel://"
+         (str/join "," (map #(str % ":" client-port) (:nodes test)))
+         "/" database "?"
+         (str/join "&" (concat (base-params test)
+                               ["target=read-write" "load_balance=random"])))))
 
 (defn node-url
   "A URL of one node, whatever its role."
@@ -272,9 +275,10 @@
 
 (defn conn-state
   "A client's connection holder: an atom of an open connection or nil,
-  for a client of node."
+  for a client of node, to the named database if one is given."
   ([] (conn-state nil))
-  ([node] (atom nil :meta {:node node})))
+  ([node] (conn-state node nil))
+  ([node database] (atom nil :meta {:node node, :database database})))
 
 (defn- open-retrying!
   "Opens a connection to url, connecting again, up to five times 200 ms
@@ -297,10 +301,10 @@
   ^Connection [holder test]
   (or @holder
       (reset! holder
-              (let [node (:node (meta holder))]
+              (let [{:keys [node database]} (meta holder)]
                 (open-retrying! test (if (and node (= :pinned (:routing test)))
                                        (node-url test node)
-                                       (group-url test)))))))
+                                       (group-url test database)))))))
 
 (defn drop-conn!
   [holder]

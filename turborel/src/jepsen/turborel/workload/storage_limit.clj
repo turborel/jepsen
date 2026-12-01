@@ -1,0 +1,133 @@
+(ns jepsen.turborel.workload.storage-limit
+  "A storage limit, which refuses changes cleanly before the disk fills.
+
+  Setup sets --storage-limit-setting to --storage-limit bytes, by SET
+  DATABASE. Clients insert rows of 2,000 characters into SL_ROWS, ten to a
+  transaction, until the limit refuses them; read every row's ID; and now
+  and then delete the oldest 500 rows, which frees room. At the end the
+  limit is raised fourfold, and an insert and a read must succeed.
+
+  Checked: no acknowledged insert is lost but by a delete that may have
+  run; inserts fail only for the limit (class 53), a lost connection, a
+  rollback (class 40), a node not taking changes (class 25) or a session
+  opened again, never for a full disk or an I/O error; reads succeed once
+  the limit has refused a change; and the raised limit takes an insert.
+
+  The workload needs the setting; without it, it is skipped."
+  (:require [clojure.string :as str]
+            [jepsen [checker :as checker]
+                    [client :as client]
+                    [generator :as gen]
+                    [history :as h]
+                    [random :as rand]]
+            [jepsen.turborel [client :as tc]
+                             [gate :as gate]]))
+
+(def table "SL_ROWS")
+(def batch 10)
+(def pad (apply str (repeat 2000 "x")))
+
+(def next-id (atom 0))
+(def freed-to
+  "Rows below this ID may have been deleted."
+  (atom 0))
+
+(defn- set-limit!
+  [test bytes]
+  (tc/with-admin-conn
+    test 180000
+    (fn [c]
+      (tc/ddl! c (str "SET DATABASE " (:storage-limit-setting test) " = " bytes)))))
+
+(defrecord Client [conn g]
+  client/Client
+  (open! [this test node] (assoc this :conn (tc/conn-state node)))
+
+  (setup! [this test]
+    (when-not (gate/ask! g test)
+      (tc/create-tables!
+        test [[table (str "CREATE TABLE " table " (ID INTEGER PRIMARY KEY, PAD VARCHAR(2000) NOT NULL)")]])
+      (locking table
+        (set-limit! test (:storage-limit test)))))
+
+  (invoke! [this test op]
+    (or (gate/shut g op)
+        (case (:f op)
+          :insert (let [hi  (swap! next-id + batch)
+                        ids (vec (range (- hi batch) hi))]
+                    (tc/with-txn [c conn test (assoc op :value ids) true]
+                      (doseq [id ids]
+                        (tc/execute! c (str "INSERT INTO " table " (ID, PAD) VALUES (?, ?)")
+                                     (int id) pad))
+                      ids))
+          :read   (tc/with-txn [c conn test op false]
+                    (into (sorted-set) (map (comp long first))
+                          (tc/query c (str "SELECT ID FROM " table))))
+          :free   (let [to (swap! freed-to + 500)]
+                    (tc/with-txn [c conn test (assoc op :value to) true]
+                      (tc/execute! c (str "DELETE FROM " table " WHERE ID < ?") (int to))
+                      to))
+          :raise  (try (set-limit! test (* 4 (:storage-limit test)))
+                       (assoc op :type :ok)
+                       (catch Throwable t
+                         (assoc op :type :info, :error (tc/error-of :raise t)))))))
+
+  (teardown! [this test])
+  (close! [this test] (tc/drop-conn! conn)))
+
+(defn clean?
+  "Is an insert's refusal of SQLSTATE s one the limit, or the group's faults,
+  explain?"
+  [s]
+  (or (nil? s)
+      (some #(str/starts-with? s %) ["53" "08" "40" "25"])
+      (contains? #{"TB910" "TB911" "TB920"} s)))
+
+(defn checker
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [ops      (h/client-ops history)
+            done     (remove #(= :invoke (:type %)) ops)
+            inserts  (filter #(= :insert (:f %)) done)
+            acked    (mapcat :value (filter #(= :ok (:type %)) inserts))
+            freed    (reduce max 0 (map :value (filter #(and (= :free (:f %))
+                                                             (#{:ok :info} (:type %)))
+                                                       done)))
+            unclean  (remove #(clean? (:sqlstate (:error %)))
+                             (filter #(#{:fail :info} (:type %)) inserts))
+            limited  (first (filter #(some-> (:sqlstate (:error %)) (str/starts-with? "53"))
+                                    inserts))
+            reads    (filter #(and (= :read (:f %)) (= :ok (:type %))) done)
+            after    (when limited (filter #(< (:index limited) (:index %)) reads))
+            raise    (last (filter #(and (= :raise (:f %)) (= :ok (:type %))) done))
+            raised   (when raise (filter #(and (= :ok (:type %)) (< (:index raise) (:index %)))
+                                         inserts))
+            final    (last reads)
+            lost     (when final (remove #(or (< % freed) ((:value final) %)) acked))]
+        {:valid?            (and (some? final) (empty? lost) (empty? unclean)
+                                 (or (nil? limited) (seq after))
+                                 (some? raise) (boolean (seq raised)))
+         :acknowledged-rows (count acked)
+         :limit-refusals    (count (filter #(some-> (:sqlstate (:error %)) (str/starts-with? "53"))
+                                           inserts))
+         :reads-after-limit (count after)
+         :raised-inserts    (count raised)
+         :unclean-failures  (frequencies (map (comp :sqlstate :error) unclean))
+         :unclean           (vec (take 8 unclean))
+         :lost              (vec (take 16 lost))}))))
+
+(defn workload
+  [opts]
+  (let [g (gate/gate {:settings [(:storage-limit-setting opts)]})]
+    {:client          (Client. nil g)
+     :generator       (fn [_ _]
+                        (let [x (rand/double)]
+                          (cond (< x 0.03) {:f :free}
+                                (< x 0.75) {:f :insert}
+                                :else      {:f :read})))
+     :final-generator (gen/phases
+                        (gen/until-ok (gen/repeat {:f :raise}))
+                        (gen/until-ok (gen/repeat {:f :insert}))
+                        (gen/until-ok (gen/repeat {:f :read})))
+     :checker         (gate/checker g (checker))}))

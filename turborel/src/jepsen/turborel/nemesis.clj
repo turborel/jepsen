@@ -21,7 +21,8 @@
             [jepsen.control.util :as cu]
             [jepsen.nemesis.combined :as nc]
             [jepsen.turborel [db :as db]
-                             [client :as tc]]))
+                             [client :as tc]
+                             [gate :as gate]]))
 
 (def fault-names
   "Every fault --nemesis may name."
@@ -43,6 +44,8 @@
     :disk-full          ; a node's data file system filled
     :disk-full-majority ; a majority's, the primary's among them, each until it fails a write
     :member             ; a member removed, a node added under a new number, a number reused (refused)
+    :switchover         ; primacy handed to a named, caught-up member (skipped without --switchover-sql's statement)
+    :seed               ; a member removed, then added again from a backup of the primary (skipped without --seed-setting)
     :restart})          ; the whole group stopped by SIGTERM and started, or restarted node by node
 
 (def standard
@@ -468,7 +471,7 @@
         out   (remove (set (keys (:members state))) (:nodes test))]
     (if (empty? out)
       (assoc op :value :no-node-to-add)
-      (let [node     (rand/nth (vec out))
+      (let [node     (if (some #{(:value op)} out) (:value op) (rand/nth (vec out)))
             number   (:next state)
             members' (assoc (:members state) node number)]
         (try
@@ -584,6 +587,184 @@
          :numbers-reused  (vec reused)
          :removed-serving (vec serving)}))))
 
+;; A planned switchover
+
+(defn switchover-sql
+  [test number]
+  (str/replace (:switchover-sql test) "{member}" (str number)))
+
+(defn switchover!
+  "Hands primacy to a backup drawn at random by --switchover-sql, run once on
+  the primary, then waits up to 10 seconds for the backup to say it is
+  primary, noting the views before and after."
+  [test db g op]
+  (if-let [why (gate/ask! g test)]
+    (assoc op :value {:skipped why})
+    (let [rs     (db/roles test db)
+          before (some (fn [[n r]] (when (= "PRIMARY" (:role r)) [n r])) rs)
+          backups (keep (fn [[n r]] (when (= "BACKUP" (:role r)) n)) rs)]
+      (if (or (nil? before) (empty? backups))
+        (assoc op :value :no-primary-or-backup)
+        (let [named  (rand/nth (vec backups))
+              number (db/member-number db named)
+              r      (try (tc/with-admin-conn test 10000 false
+                            (fn [c] (tc/ddl! c (switchover-sql test number)) :ok))
+                          (catch Exception e (tc/error-of :switchover e)))
+              deadline (+ (System/currentTimeMillis) 10000)
+              after  (loop []
+                       (let [x (db/node-role test named)]
+                         (if (or (= "PRIMARY" (:role x))
+                                 (< deadline (System/currentTimeMillis)))
+                           x
+                           (do (Thread/sleep 250) (recur)))))]
+          (assoc op :value {:from (first before), :to named, :number number
+                            :result r, :view-before (:view (second before))
+                            :to-role (:role after), :view-after (:view after)}))))))
+
+(defn switchover-package
+  [{:keys [faults db interval switchover-sql]}]
+  (let [g (gate/gate {:statements [(switchover-sql {:switchover-sql switchover-sql} 1)]})]
+    {:generator (when (:switchover faults)
+                  (->> (gen/repeat {:type :info, :f :switchover})
+                       (gen/stagger interval)))
+     :nemesis   (reify
+                  n/Reflection
+                  (fs [_] #{:switchover})
+                  n/Nemesis
+                  (setup! [this test] this)
+                  (invoke! [_ test op] (switchover! test db g op))
+                  (teardown! [_ test]))
+     :perf      #{{:name  "switchover"
+                   :fs    #{:switchover}
+                   :start #{}
+                   :stop  #{}
+                   :color "#C8A0E9"}}}))
+
+(defn switchover-checker
+  "The switchovers: how many the group took, and those it took that did not
+  leave the named member primary in one view change. The workload judges
+  the reads across them."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [ops   (->> history
+                       (filter #(and (= :nemesis (:process %)) (= :switchover (:f %))
+                                     (map? (:value %)))))
+            skip  (some (comp :skipped :value) ops)
+            taken (filter #(= :ok (:result (:value %))) ops)
+            off   (remove #(and (= "PRIMARY" (:to-role (:value %)))
+                                (some-> (:view-before (:value %)) inc
+                                        (= (:view-after (:value %)))))
+                          taken)]
+        (cond-> {:valid?    true
+                 :attempted (count ops)
+                 :taken     (count taken)
+                 :not-one-view-to-the-named (vec (take 8 off))}
+          skip (assoc :skipped skip))))))
+
+;; A member seeded from a backup
+
+(def seed-root "/var/lib/turborel-seed")
+
+(defn seed-key
+  "The REPLICATION key of --seed-setting."
+  [test]
+  (str/replace (:seed-setting test) #"(?i)^REPLICATION\." ""))
+
+(defn copy-backup!
+  "Copies the directory path from node from to node to, through the control
+  node."
+  [test from to path]
+  (let [local (str (java.io.File/createTempFile "seed" ".tar.gz"))
+        tar   "/tmp/jepsen-seed.tar.gz"]
+    (c/on-nodes test [from]
+                (fn [_ _] (c/su (c/exec :tar :czf tar :-C seed-root (last (str/split path #"/"))))
+                  (c/download tar local)))
+    (c/on-nodes test [to]
+                (fn [_ _] (c/upload local tar)
+                  (c/su (c/exec :mkdir :-p seed-root)
+                        (c/exec :tar :xzf tar :-C seed-root))))
+    (.delete (java.io.File. local))
+    path))
+
+(defn await-backup
+  "The role node gives itself once it says BACKUP, or after two minutes."
+  [test node]
+  (let [deadline (+ (System/currentTimeMillis) 120000)]
+    (loop []
+      (let [r (db/node-role test node)]
+        (if (or (= "BACKUP" (:role r)) (< deadline (System/currentTimeMillis)))
+          (:role r)
+          (do (Thread/sleep 1000) (recur)))))))
+
+(defn seed-member!
+  "Removes a member if no node is out of the group, takes a backup of the
+  primary, copies it to the node out, and adds that node again with
+  --seed-setting naming the backup, so it starts from the backup and the
+  archive and catches up from the group."
+  [test db g op]
+  (if-let [why (gate/ask! g test)]
+    (assoc op :value {:skipped why})
+    (let [out     #(remove (set (keys (:members @(:state db)))) (:nodes test))
+          removed (when (empty? (out)) (remove-member! test db {:f :remove-member}))
+          node    (first (out))
+          p       (db/primary test db)]
+      (if (or (nil? node) (nil? p))
+        (assoc op :value {:no-node-or-primary true, :removed (:value removed)})
+        (try
+          (let [path (str seed-root "/b" (System/currentTimeMillis))]
+            (tc/with-admin-conn test 120000 false
+              (fn [c] (tc/ddl! c (str "BACKUP DATABASE TO 'dir:" path "'"))))
+            (copy-backup! test p node path)
+            (swap! (:state db) assoc-in [:extra-config node]
+                   {(seed-key test) (str "\"dir:" path "\"")})
+            (let [added (add-member! test db {:f :add-member, :value node})]
+              (swap! (:state db) update :extra-config dissoc node)
+              (assoc op :value {:seeded node, :from p, :backup path
+                                :removed (:value removed), :added (:value added)
+                                :afterwards (when (:started (:value added))
+                                              (await-backup test node))})))
+          (catch Exception e
+            (swap! (:state db) update :extra-config dissoc node)
+            (assoc op :value {:seeded node, :error (.getMessage e)})))))))
+
+(defn seed-package
+  [{:keys [faults db interval seed-setting]}]
+  (let [g (gate/gate {:settings [seed-setting]})]
+    {:generator (when (:seed faults)
+                  (->> (gen/repeat {:type :info, :f :seed-member})
+                       (gen/stagger (* 3 interval))))
+     :nemesis   (reify
+                  n/Reflection
+                  (fs [_] #{:seed-member})
+                  n/Nemesis
+                  (setup! [this test] this)
+                  (invoke! [_ test op] (seed-member! test db g op))
+                  (teardown! [_ test]))
+     :perf      #{{:name  "seed"
+                   :fs    #{:seed-member}
+                   :start #{}
+                   :stop  #{}
+                   :color "#A0E9E0"}}}))
+
+(defn seed-checker
+  "Every member seeded from a backup, once started, said BACKUP within two
+  minutes."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [ops    (filter #(and (= :nemesis (:process %)) (= :seed-member (:f %))
+                                 (map? (:value %)))
+                           history)
+            skip   (some (comp :skipped :value) ops)
+            seeded (filter #(:started (:added (:value %))) ops)
+            stuck  (remove #(= "BACKUP" (:afterwards (:value %))) seeded)]
+        (cond-> {:valid?        (empty? stuck)
+                 :attempted     (count ops)
+                 :seeded        (count seeded)
+                 :never-serving (vec (take 8 stuck))}
+          skip (assoc :skipped skip))))))
+
 ;; Composition
 
 (defn final-start
@@ -632,14 +813,18 @@
                                  {:type :truncate
                                   :file (str db/data-dir "/log")
                                   :drop {:distribution :geometric :p 1e-3}}]}}
-        sopts    {:db db, :interval interval, :faults faults}
+        sopts    {:db db, :interval interval, :faults faults
+                  :switchover-sql (:switchover-sql opts)
+                  :seed-setting   (:seed-setting opts)}
         packages (concat
                    [(partition-package sopts)
                     (depose-package sopts)
                     (disk-package sopts)
                     (restart-package sopts)
                     (torn-write-package sopts)
-                    (member-package sopts)]
+                    (member-package sopts)
+                    (switchover-package sopts)
+                    (seed-package sopts)]
                    [(nc/packet-package copts)
                     (nc/file-corruption-package copts)
                     (nc/clock-package copts)

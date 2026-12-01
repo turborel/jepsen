@@ -16,7 +16,11 @@
   "replica-reads": "Backup reads after a commit's position see it",
   "users": "Users and grants survive crashes",
   "close": "Closed connection never commits",
-  "statement-snapshot": "One statement reads one snapshot"
+  "statement-snapshot": "One statement reads one snapshot",
+  "spread": "Spread reads match one node's",
+  "read-only": "No change while read-only",
+  "storage-limit": "Storage cap refuses changes cleanly",
+  "databases": "Databases of one process stay apart"
  },
  "isolation": {
   "serializable": "SERIALIZABLE",
@@ -45,7 +49,9 @@
   "member": "membership changes",
   "restart": "cluster restarts",
   "torn-write": "a torn log write",
-  "disk-full-majority": "full disks on a majority, the primary's among them"
+  "disk-full-majority": "full disks on a majority, the primary's among them",
+  "switchover": "planned switchovers",
+  "seed": "members seeded from a backup"
  },
  "anomalies": {
   "G-single-item-realtime": "stale read: a transaction missed one that finished before it began",

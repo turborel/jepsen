@@ -63,6 +63,20 @@ USERs. `close` checks that a connection closed after a
 failed statement commits nothing. `replica-reads` reads backups with
 `REPLICATION.READ_AFTER` and checks they see the session's last write.
 
+Some workloads test features the server may not have yet, and each names
+the setting or statement it needs; the option giving the name can change
+it. Without it, every operation completes unperformed and the test is valid
+and marked skipped. `spread` runs large reads with their parts spread over
+members (`--spread-setting`) and checks they match the same read on one
+node. `read-only` turns the operator's read-only switch on and off
+(`--read-only-setting`) and checks that no change is acknowledged while it
+is on, whichever member is primary. `storage-limit` fills the database to
+a cap (`--storage-limit-setting`) and checks that changes are refused with
+class 53, reads go on, deletes free room and a raised cap takes changes.
+`databases` serves two databases from one process
+(`--databases-setting`, `--database-create-sql`), exhausts one's budget,
+and checks the other is unaffected.
+
 Every transaction runs on the primary. Its first statement asks the node
 for its role, and the transaction is refused on a backup, which may serve
 stale reads by design. `--routing pinned` gives each client one node of its
@@ -89,7 +103,10 @@ delays, drops, duplicates and reorders packets. `file-corruption` flips
 bits in and truncates one node's files. `disk-full` fills one node's data
 file system, and `disk-full-majority` a majority's, the primary's among them,
 each until its turboreld fails a write. `member` removes and adds members by `ALTER DATABASE
-REPLICATION MEMBERS` and offers a used member number again. `restart`
+REPLICATION MEMBERS` and offers a used member number again. `switchover`
+hands primacy to a named member (`--switchover-sql`), and `seed` adds a
+member again from a backup of the primary (`--seed-setting`); either is
+skipped where the server lacks the statement or setting. `restart`
 restarts the whole group. `standard` is `partition,kill,pause`, and `all`
 is everything.
 
