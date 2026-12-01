@@ -31,6 +31,7 @@
   "partition-primary": "primary isolated",
   "partition-ring": "ring and bridge partitions",
   "partition-one-way": "one-way partitions",
+  "depose": "primary deposed and opened again",
   "flap": "flapping partitions",
   "kill": "kills",
   "kill-primary": "primary killed",

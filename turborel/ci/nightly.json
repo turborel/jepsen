@@ -800,6 +800,16 @@
   "extra": ""
  },
  {
+  "id": "users-ser-depose-hold",
+  "workload": "users",
+  "isolation": "serializable",
+  "nemesis": "depose",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "--hold-sessions"
+ },
+ {
   "id": "close-ser-none",
   "workload": "close",
   "isolation": "serializable",

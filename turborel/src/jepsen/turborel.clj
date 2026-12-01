@@ -341,6 +341,9 @@
    [nil "--standalone" "One server, its database not replicated, to tell a finding of the group from one of the database alone. Needs --nodes naming one node."
     :default false]
 
+   [nil "--hold-sessions" "users: each client keeps one session for its CREATE USERs, on the primary, until a statement fails, so they are in flight as the primary is deposed."
+    :default false]
+
    [nil "--routing HOW" "group: every client connects through every node's address, keeping the one that takes changes; pinned: each client connects to its own node alone."
     :default  :group
     :parse-fn keyword

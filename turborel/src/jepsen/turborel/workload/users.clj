@@ -10,14 +10,21 @@
   - :login logs in to one node as a user made before, and reads USERS_PROBE
     as that user.
 
-  The final phase, every fault healed, waits up to a minute for each node to
-  list every user made (:await-all, which reports how long it waited), then
-  logs in to each node as a sample of the users made and granted, one op at
-  a time.
+  With --hold-sessions, each client keeps its session for its CREATE USERs,
+  made to the group, so on the primary, until a statement fails. Statements
+  of a primary's session are then in flight as it is deposed and its
+  database opened again in place, which the nemesis fault depose aims at.
+
+  The final phase, every fault healed, waits for each node to list every
+  user made (:await-all, which reports how long it waited): up to a minute
+  for the users acknowledged, and 20 seconds more for those only listed by
+  some node. Then it logs in to each node as a sample of the users made and
+  granted, one op at a time.
 
   Checked: at the end every node lists every user whose CREATE USER was
-  acknowledged, and takes a login of each user sampled whose GRANT was too;
-  and a primary never forgets a user it listed. A backup whose database is opened again recovers from its last
+  acknowledged or that any node listed, and takes a login of each user
+  sampled whose GRANT was too; no user is listed by one node alone; and a
+  primary never forgets a user it listed. A backup whose database is opened again recovers from its last
   checkpoint alone and takes the rest from the group (see RULES.md D57), so
   until it catches up it lists fewer users than it did, and refuses their
   logins: those are counted, by node and role, not failed."
@@ -44,6 +51,10 @@
   "The numbers of the users whose CREATE USER and GRANT were both
   acknowledged: those a login must succeed as."
   (atom (sorted-set)))
+
+(def listed
+  "The names of the users any node has listed."
+  (atom #{}))
 
 (def next-user (atom 0))
 
@@ -99,6 +110,34 @@
                               :else          :info)
                  :error (tc/error-of (if made? :grant :create) t)))))))
 
+(defn- create-held!
+  "As create!, on the client's held session, dropped after any failure so
+  the next connects to the group again."
+  [holder test op]
+  (let [n (swap! next-user inc)
+        u (user-name n)
+        op (assoc op :value {:user u, :n n})
+        sent (volatile! false)]
+    (try
+      (let [fresh? (nil? @holder)
+            ^Connection c (tc/conn! holder test)]
+        (when fresh? (.setAutoCommit c true))
+        (vreset! sent true)
+        (tc/ddl! c (str "CREATE USER " u " PASSWORD '" (user-password n) "'"))
+        (swap! created conj n)
+        (tc/ddl! c (str "GRANT SELECT ON " probe " TO " u))
+        (swap! granted conj n)
+        (assoc op :type :ok))
+      (catch Throwable t
+        (tc/drop-conn! holder)
+        (let [made? (contains? @created n)]
+          (assoc op
+                 :type  (cond made?          :info
+                              (not @sent)    :fail
+                              (definite? t)  :fail
+                              :else          :info)
+                 :error (tc/error-of (if made? :grant :create) t)))))))
+
 (defn- list!
   [test op]
   (let [node (:node (:value op))]
@@ -109,6 +148,7 @@
                 us (->> (tc/query c "SELECT USER_NAME FROM INFORMATION_SCHEMA.USERS")
                         (map (comp str/trim str first))
                         (into (sorted-set)))]
+            (swap! listed into (remove #{(str/upper-case tc/user)} us))
             (assoc op :type :ok
                    :value (assoc (:value op) :users us :role (:role r) :member (:member r))))))
       (catch Throwable t
@@ -125,9 +165,9 @@
     (catch Throwable t
       (tc/error-of :login t))))
 
-(defrecord Client [node]
+(defrecord Client [node holder]
   client/Client
-  (open! [this test node] (assoc this :node node))
+  (open! [this test node] (assoc this :node node, :holder (tc/conn-state)))
 
   (setup! [this test]
     (tc/create-tables!
@@ -135,7 +175,9 @@
 
   (invoke! [this test op]
     (case (:f op)
-      :create (create! test op)
+      :create (if (:hold-sessions test)
+                (create-held! holder test op)
+                (create! test op))
       :list   (list! test op)
       :login  (let [{:keys [node n]} (:value op)]
                 (if-not n
@@ -145,25 +187,32 @@
                       (assoc op :type :ok)
                       (assoc op :type :fail, :error r)))))
       :await-all (let [node     (:node (:value op))
-                       deadline (+ (System/currentTimeMillis) 60000)
-                       want     (set (map user-name @created))
-                       t0       (System/currentTimeMillis)]
+                       t0       (System/currentTimeMillis)
+                       deadline (+ t0 60000)
+                       want     (set (map user-name @created))]
                    ; Lists the node's users until it has every acknowledged
-                   ; one, or a minute passes: lag, told apart from loss.
-                   (loop []
+                   ; one, or a minute passes: lag, told apart from loss. Users
+                   ; some node listed but none acknowledged are waited for 20
+                   ; seconds past the acknowledged.
+                   (loop [had-acked nil]
                      (let [r (list! test (assoc op :value {:node node}))
                            us (:users (:value r))
-                           missing (when us (sort (remove us want)))]
+                           missing (when us (sort (remove us (into want @listed))))
+                           acked?  (and us (not-any? want missing))
+                           had-acked (or had-acked (when acked? (System/currentTimeMillis)))]
                        (cond (and us (empty? missing))
                              (assoc r :f :await-all
                                     :value (assoc (:value r) :waited-ms (- (System/currentTimeMillis) t0)))
 
-                             (< (System/currentTimeMillis) deadline)
-                             (do (Thread/sleep 500) (recur))
+                             (and (< (System/currentTimeMillis) deadline)
+                                  (or (nil? had-acked)
+                                      (< (System/currentTimeMillis) (+ had-acked 20000))))
+                             (do (Thread/sleep 500) (recur had-acked))
 
                              :else
                              (assoc op :type :fail
-                                    :value {:node node, :missing (vec (take 64 missing))
+                                    :value {:node node, :users us
+                                            :missing (vec (take 64 missing))
                                             :missing-count (count missing)
                                             :error (:error r)})))))
       :login-all (let [node (:node (:value op))
@@ -178,7 +227,7 @@
                           :value (assoc (:value op) :tried (count rs) :refused bad)))))
 
   (teardown! [this test])
-  (close! [this test]))
+  (close! [this test] (tc/drop-conn! holder)))
 
 (defn generator
   [test]
@@ -242,6 +291,20 @@
                            (keep (fn [[node a]]
                                    (when (= :ok (:type a)) [node (:waited-ms (:value a))])))
                            (into (sorted-map)))
+            ; Each user, by the nodes that ever listed it.
+            holders (->> ops
+                         (filter #(and (#{:list :await-all} (:f %))
+                                       (#{:ok :fail} (:type %))))
+                         (reduce (fn [m op]
+                                   (let [node (:node (:value op))]
+                                     (reduce #(update %1 %2 (fnil conj #{}) node)
+                                             m (:users (:value op)))))
+                                 {}))
+            alone   (->> holders
+                         (keep (fn [[u ns]]
+                                 (when (and (= 1 (count ns)) (< 1 (count (:nodes test))))
+                                   [u (first ns)])))
+                         (into (sorted-map)))
             nodes-unlisted (remove (set (keys awaits)) (:nodes test))
             logins-all (filter #(= :login-all (:f %)) ops)
             refused-final (->> logins-all
@@ -257,13 +320,14 @@
                               (map (fn [op] [(:node (:value op)) (:sqlstate (:error op))]))
                               frequencies)]
         {:valid?            (and (not-any? #(= "PRIMARY" (:role %)) forgot)
-                                 (empty? missing)
+                                 (empty? missing) (empty? alone)
                                  (empty? refused-final) (empty? nodes-unlisted))
          :acknowledged      (count acked)
          :forgotten-by-primary (vec (take 32 (filter #(= "PRIMARY" (:role %)) forgot)))
          :forgotten         (vec (take 32 forgot))
          :forgotten-count   (frequencies (map (juxt :node :role) forgot))
          :missing-at-end    missing
+         :on-one-node-alone alone
          :catch-up-ms       caught-up
          :nodes-never-listed (vec nodes-unlisted)
          :refused-at-end    refused-final
@@ -271,7 +335,7 @@
 
 (defn workload
   [opts]
-  {:client          (Client. nil)
+  {:client          (Client. nil nil)
    :generator       (generator opts)
    :final-generator (final-generator opts)
    :checker         (checker)})

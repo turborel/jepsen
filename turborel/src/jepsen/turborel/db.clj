@@ -79,29 +79,32 @@
 ;; Files on the node
 
 (defn config
-  "The configuration file of a node: its settings, read as it starts."
-  [test number members]
-  (str "# Written by the Jepsen suite as the node starts.\n"
-       "[SERVER]\n"
-       "HOST = [\"0.0.0.0\"]\n"
-       "PORT = " tc/client-port "\n"
-       "TLS = \"REQUIRED\"\n"
-       "TLS_CERTIFICATE = \"" cert-file "\"\n"
-       "TLS_KEY = \"" key-file "\"\n"
-       "SHUTDOWN_TIMEOUT_MS = 5_000\n"
-       "IDLE_IN_TRANSACTION_TIMEOUT_MS = 60_000\n"
-       "\n"
-       "[LOCKS]\n"
-       "WAIT = " (if (:lock-wait test true) "true" "false") "\n"
-       "TIMEOUT_MS = 5_000\n"
-       "\n"
-       (if (:standalone test)
-         "# --standalone: one server, its database not replicated.\n"
-         (str "[REPLICATION]\n"
-              "REPLICA = " number "\n"
-              "MEMBERS = \"" (members-text members) "\"\n"
-              "CA = \"" ca-file "\"\n"
-              "TICK_MS = " (:tick-ms test 100) "\n"))))
+  "The configuration file of a node: its settings, read as it starts, and
+  extra, a map of REPLICATION's further keys to their TOML values."
+  ([test number members] (config test number members nil))
+  ([test number members extra]
+    (str "# Written by the Jepsen suite as the node starts.\n"
+         "[SERVER]\n"
+         "HOST = [\"0.0.0.0\"]\n"
+         "PORT = " tc/client-port "\n"
+         "TLS = \"REQUIRED\"\n"
+         "TLS_CERTIFICATE = \"" cert-file "\"\n"
+         "TLS_KEY = \"" key-file "\"\n"
+         "SHUTDOWN_TIMEOUT_MS = 5_000\n"
+         "IDLE_IN_TRANSACTION_TIMEOUT_MS = 60_000\n"
+         "\n"
+         "[LOCKS]\n"
+         "WAIT = " (if (:lock-wait test true) "true" "false") "\n"
+         "TIMEOUT_MS = 5_000\n"
+         "\n"
+         (if (:standalone test)
+           "# --standalone: one server, its database not replicated.\n"
+           (str "[REPLICATION]\n"
+                "REPLICA = " number "\n"
+                "MEMBERS = \"" (members-text members) "\"\n"
+                "CA = \"" ca-file "\"\n"
+                "TICK_MS = " (:tick-ms test 100) "\n"
+                (apply str (for [[k v] extra] (str k " = " v "\n"))))))))
 
 (defn faketime-spec
   "libfaketime's FAKETIME of a clock: its offset, and its rate unless it is
@@ -260,7 +263,9 @@
         (if (running?)
           :already-running
           (do
-            (cu/write-file! (config test number (:members state)) config-file)
+            (cu/write-file! (config test number (:members state)
+                                    (get-in state [:extra-config node]))
+                            config-file)
             (cu/write-file! (wrapper-script test (get-in db [:clocks node])) wrapper)
             (c/exec :chmod "0755" wrapper)
             (cu/start-daemon!

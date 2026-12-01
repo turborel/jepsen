@@ -57,7 +57,9 @@ time. `g2` is write skew over predicates, which Elle does not cover.
 transaction reads its own writes. `statement-snapshot` checks that one
 statement reads one snapshot at every level. `ids` checks that sequence and
 identity values never repeat. `users` checks that users and grants survive
-crashes on every node. `close` checks that a connection closed after a
+crashes on every node, and that no node holds a user alone;
+`--hold-sessions` keeps each client's session on the primary for its CREATE
+USERs. `close` checks that a connection closed after a
 failed statement commits nothing. `replica-reads` reads backups with
 `REPLICATION.READ_AFTER` and checks they see the session's last write.
 
@@ -71,6 +73,9 @@ own rather than the whole group.
 `partition` cuts the network into halves, rings, bridges, one-way splits and
 the primary alone; `partition-primary`, `partition-ring` and
 `partition-one-way` pick one shape, and `flap` heals and cuts every second.
+`depose` isolates the primary until another member is primary, then heals
+at once, so it opens its database again in place while its sessions'
+statements are in flight.
 `kill` and `kill-primary` SIGKILL turboreld, and `pause` and `pause-primary`
 SIGSTOP it. `lazyfs` mounts the data on lazyfs and loses un-fsynced writes
 on each kill, and `torn-write` tears one log write mid-run. `clock` bumps

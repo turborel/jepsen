@@ -15,6 +15,7 @@
                     [db :as jdb]
                     [generator :as gen]
                     [nemesis :as n]
+                    [net :as net]
                     [random :as rand]
                     [util :as util :refer [meh]]]
             [jepsen.control.util :as cu]
@@ -28,6 +29,7 @@
     :partition-primary  ; the primary isolated alone
     :partition-ring     ; overlapping majorities and a bridge node
     :partition-one-way  ; one node hears none of some others, which still hear it
+    :depose             ; the primary isolated until another member is primary, then healed at once
     :flap               ; partitions started and healed every second or two
     :kill               ; SIGKILL of one node, the primary, a majority or all, then a restart
     :kill-primary       ; SIGKILL of the primary
@@ -133,6 +135,54 @@
                          :start #{:start-partition}
                          :stop  #{:stop-partition}
                          :color "#E9DCA0"}}}))
+
+;; A primary deposed
+
+(defn- await-primary
+  "The node of nodes that says it is primary, waiting up to 30 seconds, or nil."
+  [test nodes]
+  (let [deadline (+ (System/currentTimeMillis) 30000)]
+    (loop []
+      (or (some (fn [n] (when (= "PRIMARY" (:role (db/node-role test n))) n)) nodes)
+          (when (< (System/currentTimeMillis) deadline)
+            (Thread/sleep 250)
+            (recur))))))
+
+(defn depose-nemesis
+  "Isolates the primary until another member says it is primary, then heals
+  the network at once. The deposed primary hears of the new view and opens
+  its database again in place, while the statements its sessions began
+  before the partition are still in flight."
+  [db]
+  (reify
+    n/Reflection
+    (fs [_] #{:depose})
+
+    n/Nemesis
+    (setup! [this test] this)
+
+    (invoke! [_ test op]
+      (if-let [p (db/primary test db)]
+        (let [others (remove #{p} (keys (:members @(:state db))))]
+          (net/drop-all! test (n/complete-grudge [[p] others]))
+          (let [q (try (await-primary test others)
+                       (finally (net/heal! (:net test) test)))]
+            (assoc op :value {:deposed p, :primary q})))
+        (assoc op :value :no-primary)))
+
+    (teardown! [_ test] (net/heal! (:net test) test))))
+
+(defn depose-package
+  [{:keys [faults db interval]}]
+  {:generator (when (:depose faults)
+                (->> (gen/repeat {:type :info, :f :depose})
+                     (gen/stagger interval)))
+   :nemesis   (depose-nemesis db)
+   :perf      #{{:name  "depose"
+                 :fs    #{:depose}
+                 :start #{}
+                 :stop  #{}
+                 :color "#A0C8E9"}}})
 
 ;; A full disk
 
@@ -585,6 +635,7 @@
         sopts    {:db db, :interval interval, :faults faults}
         packages (concat
                    [(partition-package sopts)
+                    (depose-package sopts)
                     (disk-package sopts)
                     (restart-package sopts)
                     (torn-write-package sopts)
