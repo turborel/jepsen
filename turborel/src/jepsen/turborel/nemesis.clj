@@ -622,8 +622,8 @@
                             :to-role (:role after), :view-after (:view after)}))))))
 
 (defn switchover-package
-  [{:keys [faults db interval switchover-sql]}]
-  (let [g (gate/gate {:statements [(switchover-sql {:switchover-sql switchover-sql} 1)]})]
+  [{:keys [faults db interval] :as opts}]
+  (let [g (gate/gate {:statements [(switchover-sql opts 1)]})]
     {:generator (when (:switchover faults)
                   (->> (gen/repeat {:type :info, :f :switchover})
                        (gen/stagger interval)))

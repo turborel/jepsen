@@ -51,3 +51,11 @@
     (is (re-find #"(?m)^export FAKETIME_DONT_FAKE_MONOTONIC=1$" w)))
   (is (not (re-find #"DONT_FAKE" (db/wrapper-script {} {:offset 0, :rate 1.0}))))
   (is (not (re-find #"faketime" (db/wrapper-script {} nil)))))
+
+(deftest package-test
+  (testing "every fault makes a package"
+    (let [pkg (nemesis/package {:db {:state (atom {})}, :faults nemesis/all, :interval 10
+                                :switchover-sql "ALTER DATABASE REPLICATION PRIMARY {member}"
+                                :seed-setting "REPLICATION.SEED_FROM"})]
+      (is (:nemesis pkg))
+      (is (:generator pkg)))))
