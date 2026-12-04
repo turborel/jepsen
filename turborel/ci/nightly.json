@@ -978,7 +978,28 @@
   "nodes": 5,
   "concurrency": "2n",
   "extra": "",
-  "expected_fail": "the server's memory grows past MEMORY.BUDGET_BYTES after kills, and backups take no STORAGE.MAX_BYTES from their configuration files"
+  "expected_fail": "the server's memory grows past MEMORY.BUDGET_BYTES after kills, and its files pass STORAGE.MAX_BYTES as it recovers"
+ },
+ {
+  "id": "storage-limit-ser-failover",
+  "workload": "storage-limit",
+  "isolation": "serializable",
+  "nemesis": "partition-primary,kill-primary",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": "",
+  "expected_fail": "the server's memory grows past MEMORY.BUDGET_BYTES after kills, and its files pass STORAGE.MAX_BYTES as it recovers"
+ },
+ {
+  "id": "storage-limit-ser-depose",
+  "workload": "storage-limit",
+  "isolation": "serializable",
+  "nemesis": "depose",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
  },
  {
   "id": "append-ser-switchover-partition",
