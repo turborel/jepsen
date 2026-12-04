@@ -294,13 +294,13 @@ jobs:
           set +e
           # The runner's memory and disk every 30 s, and each node's, so a
           # run the runner ends is told by what it ran short of.
-          (while true; do
+          (while [ ! -e stop-watch ]; do
              echo "== runner $(date -u +%H:%M:%S)"
              free -m | sed -n 2,3p
              df -m / /var/lib/docker 2>/dev/null | tail -n +2
              docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' 2>/dev/null
              sleep 30
-           done) > runner-watch.log 2>&1 &
+           done) 2>&1 | sed -u 's/^/[runner] /' | tee runner-watch.log &
           watch=$!
           # EXTRA is split into words on purpose: it holds further options.
           lein run test \
@@ -312,7 +312,8 @@ jobs:
             --cli-binary "$GITHUB_WORKSPACE/dist/turborel" \
             $EXTRA 2>&1 | tee jepsen-run.log
           code=${PIPESTATUS[0]}
-          kill $watch 2>/dev/null
+          touch stop-watch
+          wait $watch
           echo "exit=$code" >> "$GITHUB_OUTPUT"
           exit 0
 

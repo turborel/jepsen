@@ -60,7 +60,7 @@
   (try
     (let [lines (c/su (c/exec :sh :-c
                               (str "du -sb " db/base-dir "; cd " db/data-dir
-                                   " && du -sb -- * .[!.]* log/* 2>/dev/null")))
+                                   " && du -sb -- * .[!.]* log/* 2>/dev/null; true")))
           rows  (keep (fn [l] (let [[b p] (str/split (str/trim l) #"\s+" 2)]
                                 (when (and b p) [p (parse-long b)])))
                       (str/split-lines lines))]
