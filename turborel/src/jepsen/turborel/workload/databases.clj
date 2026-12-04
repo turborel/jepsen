@@ -99,7 +99,8 @@
                   (c/su (c/exec :find dir :-type :f :-size :+0 :-exec
                                 :dd "if=/dev/urandom" "of={}" "bs=4096" "count=2" "conv=notrunc"
                                 "status=none" (c/lit "\\;")))))
-    (let [opened (try (with-default test (fn [c] (tc/ddl! c (str "OPEN DATABASE " victim))) :opened)
+    (let [opened (try (with-default test (fn [c] (tc/ddl! c (str "OPEN DATABASE " victim))))
+                      :opened
                       (catch Exception e (tc/error-of :open e)))]
       {:open opened, :state (state-of test victim)})))
 
