@@ -89,14 +89,15 @@
 
 (defn break!
   "Closes the victim, overwrites the start of each of its files on the first
-  node, and opens it again, which must fail and leave it FAILED."
+  node but its configuration, and opens it again, which must fail and leave
+  it FAILED."
   [test]
   (let [node (first (:nodes test))
         dir  (str db/side-dir "/" victim)]
     (with-default test (fn [c] (tc/ddl! c (str "CLOSE DATABASE " victim))))
     (c/on-nodes test [node]
                 (fn [_ _]
-                  (c/su (c/exec :find dir :-type :f :-size :+0 :-exec
+                  (c/su (c/exec :find dir :-type :f :-size :+0 :-not :-name "turboreld.toml" :-exec
                                 :dd "if=/dev/urandom" "of={}" "bs=4096" "count=2" "conv=notrunc"
                                 "status=none" (c/lit "\\;")))))
     (let [opened (try (with-default test (fn [c] (tc/ddl! c (str "OPEN DATABASE " victim))))
