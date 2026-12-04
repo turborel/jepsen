@@ -55,8 +55,9 @@
   #{:partition :kill :pause})
 
 (def all
-  "Every fault."
-  fault-names)
+  "Every fault but seed, which makes a member from a backup in a directory
+  that must not be there yet, as no lazyfs mount allows."
+  (disj fault-names :seed))
 
 (defn parse-faults
   "Parses --nemesis: fault names and the set names standard, all and none."
@@ -583,7 +584,15 @@
             done    (filter #(contains? (:value %) :afterwards) ops)
             reused  (filter #(true? (:reused (:value %))) ops)
             serving (filter #(= :serving (:afterwards (:value %))) done)]
-        {:valid?          (and (empty? reused) (empty? serving))
+        ; A removed member cut off from the group cannot hear of its
+        ; removal, so under faults that cut members off one serving is
+        ; told, not failed.
+        {:valid?          (and (empty? reused)
+                               (or (empty? serving)
+                                   (boolean (some #{:partition :partition-primary :partition-ring
+                                                    :partition-one-way :flap :packet :pause
+                                                    :pause-primary :depose}
+                                                  (:faults test)))))
          :removed         (count done)
          :added           (count (filter #(and (= :add-member (:f %))
                                                (:started (:value %)))

@@ -106,7 +106,9 @@ delays, drops, duplicates and reorders packets. `file-corruption` flips
 bits in and truncates one node's files. `disk-full` fills one node's data
 file system, and `disk-full-majority` a majority's, the primary's among them,
 each until its turboreld fails a write. `member` removes and adds members by `ALTER DATABASE
-REPLICATION MEMBERS` and offers a used member number again. `switchover`
+REPLICATION MEMBERS` and offers a used member number again, and checks a
+removed member refuses statements, a check told rather than failed under
+faults that cut members off. `switchover`
 hands primacy to a named member by `ALTER DATABASE REPLICATION PRIMARY TO`,
 and `seed` adds a member again made from a backup of the primary
 (`REPLICATION.SEED_BACKUP`); either is skipped where the server lacks the
@@ -114,7 +116,7 @@ statement or setting. `readdress` stops a member, moves its container to a
 new address on the Docker network, starts it again, and checks it rejoins;
 it runs `docker` and `sudo` on the control node, as in Actions. `restart`
 restarts the whole group. `standard` is `partition,kill,pause`, and `all`
-is everything.
+is every fault but `seed`.
 
 When the time limit is up, every fault is healed, and after
 `--recovery-time` each workload reads its final state, retrying until it
