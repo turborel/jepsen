@@ -182,7 +182,9 @@ jobs:
         run: |
           mkdir -p "$HOME/.local/bin" "$HOME/.lein/self-installs"
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$HOME/.local/bin/lein" \
-            "https://codeberg.org/leiningen/leiningen/raw/tag/$LEIN_VERSION/bin/lein"
+            "https://codeberg.org/leiningen/leiningen/raw/tag/$LEIN_VERSION/bin/lein" ||
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$HOME/.local/bin/lein" \
+              "https://raw.githubusercontent.com/technomancy/leiningen/$LEIN_VERSION/bin/lein"
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$HOME/.lein/self-installs/leiningen-$LEIN_VERSION-standalone.jar" \
             "https://github.com/technomancy/leiningen/releases/download/$LEIN_VERSION/leiningen-$LEIN_VERSION-standalone.jar"
           echo "$LEIN_SCRIPT_SHA256  $HOME/.local/bin/lein" | sha256sum -c -
@@ -238,7 +240,9 @@ jobs:
           sudo apt-get install -yq --no-install-recommends gnuplot-nox graphviz
           mkdir -p "$HOME/.local/bin" "$HOME/.lein/self-installs"
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$HOME/.local/bin/lein" \
-            "https://codeberg.org/leiningen/leiningen/raw/tag/$LEIN_VERSION/bin/lein"
+            "https://codeberg.org/leiningen/leiningen/raw/tag/$LEIN_VERSION/bin/lein" ||
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$HOME/.local/bin/lein" \
+              "https://raw.githubusercontent.com/technomancy/leiningen/$LEIN_VERSION/bin/lein"
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$HOME/.lein/self-installs/leiningen-$LEIN_VERSION-standalone.jar" \
             "https://github.com/technomancy/leiningen/releases/download/$LEIN_VERSION/leiningen-$LEIN_VERSION-standalone.jar"
           echo "$LEIN_SCRIPT_SHA256  $HOME/.local/bin/lein" | sha256sum -c -
