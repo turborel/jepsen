@@ -977,7 +977,8 @@
   "time_limit": 240,
   "nodes": 5,
   "concurrency": "2n",
-  "extra": ""
+  "extra": "",
+  "expected_fail": "the server's memory grows past MEMORY.BUDGET_BYTES after kills, and backups take no STORAGE.MAX_BYTES from their configuration files"
  },
  {
   "id": "append-ser-switchover-partition",

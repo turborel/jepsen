@@ -149,7 +149,9 @@ anomalies, each with its cycle explained. Each node's directory holds
 turboreld's diagnostics log, its configuration and a listing of its data
 directory, and `clock-check.edn` holds the measured clocks. In Actions, the
 store is the artifact `store-<test>`, and the run's summary tabulates every
-test's verdict and anomalies.
+test's verdict and anomalies. A matrix entry's `expected_fail` names a fault
+of the server not yet mended: its test fails no job and is told as
+`expected-fail`, or `valid-expected-fail` once it passes.
 
 An operation is `:fail` only if it certainly had no effect, because it
 failed before its COMMIT was sent or its COMMIT was refused with class 40 or
