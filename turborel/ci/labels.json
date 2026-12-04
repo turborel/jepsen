@@ -20,7 +20,8 @@
   "spread": "Spread reads match one node's",
   "read-only": "No change while read-only",
   "storage-limit": "Storage cap refuses changes cleanly",
-  "databases": "Databases of one process stay apart"
+  "databases": "Databases of one process stay apart",
+  "restore": "Point-in-time restores hold what they should"
  },
  "isolation": {
   "serializable": "SERIALIZABLE",
@@ -51,7 +52,8 @@
   "torn-write": "a torn log write",
   "disk-full-majority": "full disks on a majority, the primary's among them",
   "switchover": "planned switchovers",
-  "seed": "members seeded from a backup"
+  "seed": "members seeded from a backup",
+  "readdress": "a member moved to a new address"
  },
  "anomalies": {
   "G-single-item-realtime": "stale read: a transaction missed one that finished before it began",

@@ -13,6 +13,9 @@
   :jvm-opts ["-Xmx6g"
              "-Djava.awt.headless=true"
              "-server"
-             "-XX:-OmitStackTraceInFastThrow"]
+             "-XX:-OmitStackTraceInFastThrow"
+             ; The readdress fault moves a node to a new address: names
+             ; are resolved afresh each time.
+             "-Dsun.net.inetaddr.ttl=0"]
   :test-selectors {:default (fn [m] (not (:integration m)))}
   :repl-options {:init-ns jepsen.turborel})

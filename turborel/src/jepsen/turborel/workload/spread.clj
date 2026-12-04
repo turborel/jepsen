@@ -3,14 +3,15 @@
 
   SPREAD holds rows in groups, their values summing to a constant that
   transfers between rows keep. A read sets the setting that spreads a
-  query's parts (--spread-setting, to --spread-members members), and in one
-  SERIALIZABLE transaction, so one snapshot, reads each group's count and sum
-  spread, then the same with the setting at 0, run on one node. The two must
-  give the same rows, and the sums must add up to the constant, whichever
-  members ran which parts and whatever faults took members away meanwhile.
-  EXPLAIN of the query is kept, to show where its parts ran, and the reads
-  that succeeded while a member was killed or paused are counted: their
-  lost parts ran again elsewhere.
+  query's parts (--spread-setting, to --spread-members members), with small
+  morsels on two threads and the links counted as costing nothing, so the
+  planner spreads the part. In one SERIALIZABLE transaction, so one
+  snapshot, it reads each group's count and sum spread, then the same with
+  the setting at 0, run on one node. The two must give the same rows, and
+  the sums must add up to the constant, whichever members ran which parts
+  and whatever faults took members away meanwhile. EXPLAIN ANALYZE of the
+  spread query is kept: the morsels the members gave, and those placed on a
+  member and read on the query's own instead, as a lost member's are.
 
   The workload needs the setting; without it, it is skipped."
   (:require [clojure.string :as str]
@@ -28,7 +29,20 @@
 (def initial 100)
 
 (def query
-  (str "SELECT GRP, COUNT(*), SUM(V) FROM " table " GROUP BY GRP ORDER BY GRP"))
+  (str "SELECT GRP, COUNT(*), SUM(V) FROM " table " WHERE V < 1000000000"
+       " GROUP BY GRP ORDER BY GRP"))
+
+(def spread-settings
+  "The session's settings that make a small table's part worth spreading."
+  ["EXECUTOR.DEGREE = 2" "EXECUTOR.MORSEL_ROWS = 256"
+   "EXECUTOR.PARALLEL_MIN_ROWS = 0" "EXECUTOR.SPREAD_MORSEL_COST = 0"])
+
+(defn- note
+  "The number EXPLAIN ANALYZE's plan gives after label=, summed over its
+  lines, or 0."
+  [plan label]
+  (reduce + (map (comp parse-long second)
+                 (re-seq (re-pattern (str label "=(\\d+)")) plan))))
 
 (defn- grouped
   [rows]
@@ -66,14 +80,17 @@
           (let [setting (:spread-setting test)
                 members (:spread-members test 3)]
             (tc/with-txn [c conn test op false]
+              (doseq [st spread-settings] (tc/execute! c (str "SET " st)))
               (tc/execute! c (str "SET " setting " = " members))
-              (let [plan   (str/join "\n" (map (comp str first) (tc/query c (str "EXPLAIN " query))))
-                    spread (grouped (tc/query c query))]
+              (let [spread (grouped (tc/query c query))
+                    plan   (str/join "\n" (map (comp str first)
+                                               (tc/query c (str "EXPLAIN ANALYZE " query))))]
                 (tc/execute! c (str "SET " setting " = 0"))
                 (let [alone (grouped (tc/query c query))]
-                  (tc/execute! c (str "SET " setting " = DEFAULT"))
                   {:spread spread, :alone alone
-                   :plan-spread? (boolean (re-find #"(?i)member|remote|node" plan))})))))))
+                   :plan-spread? (boolean (re-find #"spread over up to" plan))
+                   :on-members   (note plan "morsels on members")
+                   :rerun-here   (note plan "rerun here")})))))))
 
   (teardown! [this test])
   (close! [this test] (tc/drop-conn! conn)))
@@ -104,9 +121,13 @@
                         (filter #(and (= :read (:f %)) (#{:fail :info} (:type %))))
                         (map (comp :sqlstate :error))
                         frequencies)]
-        {:valid?          (and (seq reads) (empty? differ) (empty? off) (empty? rows))
+        {:valid?          (and (seq reads) (empty? differ) (empty? off) (empty? rows)
+                               ; Some read spread, or nothing here was tested.
+                               (pos? (reduce + (keep (comp :on-members :value) reads))))
          :reads           (count reads)
          :plans-spread    (count (filter (comp :plan-spread? :value) reads))
+         :morsels-on-members (reduce + (keep (comp :on-members :value) reads))
+         :morsels-rerun-here (reduce + (keep (comp :rerun-here :value) reads))
          :reads-with-a-member-down (count during)
          :differ          (vec (take 4 differ))
          :wrong-total     (vec (take 4 off))

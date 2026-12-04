@@ -47,6 +47,7 @@
 (def base-dir    "/var/lib/turborel")
 (def data-dir    (str base-dir "/data"))
 (def fill-file   (str base-dir "/jepsen-disk-fill"))
+(def side-dir    (str base-dir "/side"))
 
 (def log-dir     "/var/log/turborel")
 (def log-file    (str log-dir "/turboreld.log"))
@@ -92,7 +93,15 @@
          "TLS_KEY = \"" key-file "\"\n"
          "SHUTDOWN_TIMEOUT_MS = 5_000\n"
          "IDLE_IN_TRANSACTION_TIMEOUT_MS = 60_000\n"
+         (when-let [ds (seq (:side-databases test))]
+           (str "DATABASES = \""
+                (str/join "," (map (fn [[d _]] (str d "=" side-dir "/" d)) ds))
+                "\"\n"))
          "\n"
+         (when-let [b (:storage-max-bytes test)]
+           ; A small pool, as the room a checkpoint keeps within the limit
+           ; is twice the pool.
+           (str "[STORAGE]\nMAX_BYTES = " b "\nPOOL_BYTES = 16_777_216\n\n"))
          "[LOCKS]\n"
          "WAIT = " (if (:lock-wait test true) "true" "false") "\n"
          "TIMEOUT_MS = 5_000\n"
@@ -393,6 +402,13 @@
       ; first user by `user add`, before it is served.
       (c/su (c/exec bin :--dir data-dir :user :add tc/user :--owner
                     :< password-file)))
+    ; Databases served beside the default, each this node's own, made
+    ; with the suite's user as owner and given their own configuration.
+    (doseq [[d conf] (:side-databases test)]
+      (let [d-dir (str side-dir "/" d)]
+        (c/su (c/exec :mkdir :-p side-dir)
+              (c/exec bin :--dir d-dir :user :add tc/user :--owner :< password-file)
+              (when conf (cu/write-file! conf (str d-dir "/turboreld.toml"))))))
     (start-node! test db node true)
     (await-port! 120000)
     (check-clock! db node)

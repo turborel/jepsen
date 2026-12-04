@@ -1,11 +1,12 @@
 (ns jepsen.turborel.workload.storage-limit
   "A storage limit, which refuses changes cleanly before the disk fills.
 
-  Setup sets --storage-limit-setting to --storage-limit bytes, by SET
-  DATABASE. Clients insert rows of 2,000 characters into SL_ROWS, ten to a
+  Each node starts with --storage-limit-setting at --storage-limit bytes,
+  given in its configuration, as the setting is the node's. Clients insert rows of 2,000 characters into SL_ROWS, ten to a
   transaction, until the limit refuses them; read every row's ID; and now
-  and then delete the oldest 500 rows, which frees room. At the end the
-  limit is raised fourfold, and an insert and a read must succeed.
+  and then delete the oldest 500 rows, which frees room once a checkpoint
+  has taken them. At the end the limit is raised fourfold on every node, by
+  SET DATABASE on each, and an insert and a read must succeed.
 
   Checked: no acknowledged insert is lost but by a delete that may have
   run; inserts fail only for the limit (class 53), a lost connection, a
@@ -32,12 +33,18 @@
   "Rows below this ID may have been deleted."
   (atom 0))
 
-(defn- set-limit!
+(defn- raise!
+  "Sets the limit to bytes on every node, each by its own address. Returns
+  each node's outcome."
   [test bytes]
-  (tc/with-admin-conn
-    test 180000
-    (fn [c]
-      (tc/ddl! c (str "SET DATABASE " (:storage-limit-setting test) " = " bytes)))))
+  (into (sorted-map)
+        (for [node (:nodes test)]
+          [node (try (let [^java.sql.Connection c (tc/open! test (tc/node-url test node))]
+                       (try (.setAutoCommit c true)
+                            (tc/ddl! c (str "SET DATABASE " (:storage-limit-setting test) " = " bytes))
+                            :ok
+                            (finally (tc/close! c))))
+                     (catch Exception e (tc/error-of :raise e)))])))
 
 (defrecord Client [conn g]
   client/Client
@@ -46,9 +53,7 @@
   (setup! [this test]
     (when-not (gate/ask! g test)
       (tc/create-tables!
-        test [[table (str "CREATE TABLE " table " (ID INTEGER PRIMARY KEY, PAD VARCHAR(2000) NOT NULL)")]])
-      (locking table
-        (set-limit! test (:storage-limit test)))))
+        test [[table (str "CREATE TABLE " table " (ID INTEGER PRIMARY KEY, PAD VARCHAR(2000) NOT NULL)")]])))
 
   (invoke! [this test op]
     (or (gate/shut g op)
@@ -67,10 +72,8 @@
                     (tc/with-txn [c conn test (assoc op :value to) true]
                       (tc/execute! c (str "DELETE FROM " table " WHERE ID < ?") (int to))
                       to))
-          :raise  (try (set-limit! test (* 4 (:storage-limit test)))
-                       (assoc op :type :ok)
-                       (catch Throwable t
-                         (assoc op :type :info, :error (tc/error-of :raise t)))))))
+          :raise  (let [r (raise! test (* 4 (:storage-limit test)))]
+                    (assoc op :type (if (every? #{:ok} (vals r)) :ok :info), :value r)))))
 
   (teardown! [this test])
   (close! [this test] (tc/drop-conn! conn)))
@@ -120,7 +123,8 @@
 (defn workload
   [opts]
   (let [g (gate/gate {:settings [(:storage-limit-setting opts)]})]
-    {:client          (Client. nil g)
+    {:storage-max-bytes (:storage-limit opts)
+     :client          (Client. nil g)
      :generator       (fn [_ _]
                         (let [x (rand/double)]
                           (cond (< x 0.03) {:f :free}

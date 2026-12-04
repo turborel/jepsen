@@ -1008,5 +1008,25 @@
   "nodes": 5,
   "concurrency": "2n",
   "extra": ""
+ },
+ {
+  "id": "set-ser-readdress",
+  "workload": "set",
+  "isolation": "serializable",
+  "nemesis": "readdress",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "restore-ser-kill-standalone",
+  "workload": "restore",
+  "isolation": "serializable",
+  "nemesis": "kill",
+  "time_limit": 240,
+  "nodes": 1,
+  "concurrency": "2n",
+  "extra": "--standalone"
  }
 ]

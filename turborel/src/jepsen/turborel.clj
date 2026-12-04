@@ -36,6 +36,7 @@
                                       [read-only :as read-only]
                                       [register :as register]
                                       [replica-reads :as replica-reads]
+                                      [restore :as restore]
                                       [set :as set-workload]
                                       [spread :as spread]
                                       [statement-snapshot :as statement-snapshot]
@@ -70,7 +71,8 @@
    :spread        spread/workload
    :read-only     read-only/workload
    :storage-limit storage-limit/workload
-   :databases     databases/workload})
+   :databases     databases/workload
+   :restore       restore/workload})
 
 (def workload-keys
   "The keys of a workload map that are not test keys."
@@ -244,6 +246,9 @@
                            (contains? faults :seed)
                            (assoc :seed (nemesis/seed-checker))
 
+                           (contains? faults :readdress)
+                           (assoc :readdress (nemesis/readdress-checker))
+
                            (:faketime opts)
                            (assoc :clock-skew (clock-checker))
 
@@ -362,33 +367,27 @@
     :default false]
 
    [nil "--spread-setting NAME" "spread: the setting that bounds how many members one query's parts run on; 0 runs them on one node."
-    :default "EXECUTOR.MEMBERS"]
+    :default "EXECUTOR.SPREAD_MEMBERS"]
 
    [nil "--spread-members N" "spread: how many members a spread read may use."
     :default 3
     :parse-fn parse-long]
 
    [nil "--read-only-setting NAME" "read-only: the database setting that turns the read-only switch on and off."
-    :default "SERVER.READ_ONLY"]
+    :default "DATABASE.READ_ONLY"]
 
-   [nil "--storage-limit-setting NAME" "storage-limit: the database setting that caps the bytes on disk."
+   [nil "--storage-limit-setting NAME" "storage-limit: the node setting that caps the bytes on disk."
     :default "STORAGE.MAX_BYTES"]
 
-   [nil "--storage-limit BYTES" "storage-limit: the cap set as the workload begins; the final phase raises it fourfold."
-    :default (* 64 1024 1024)
+   [nil "--storage-limit BYTES" "storage-limit: the cap each node starts with; the final phase raises it fourfold."
+    :default (* 256 1024 1024)
     :parse-fn parse-long]
 
-   [nil "--databases-setting NAME" "databases: a setting a server serving several databases has."
-    :default "SERVER.DATABASES"]
-
-   [nil "--database-create-sql SQL" "databases: the statement that makes a database, {name} its name."
-    :default "CREATE DATABASE {name}"]
-
    [nil "--switchover-sql SQL" "The switchover fault's statement, run on the primary, {member} the named member's number."
-    :default "ALTER DATABASE REPLICATION PRIMARY {member}"]
+    :default "ALTER DATABASE REPLICATION PRIMARY TO {member}"]
 
-   [nil "--seed-setting NAME" "The seed fault's REPLICATION setting, naming the backup a new member starts from."
-    :default "REPLICATION.SEED_FROM"]
+   [nil "--seed-setting NAME" "The seed fault's REPLICATION setting, naming the backup target a new member is made from."
+    :default "REPLICATION.SEED_BACKUP"]
 
    [nil "--routing HOW" "group: every client connects through every node's address, keeping the one that takes changes; pinned: each client connects to its own node alone."
     :default  :group

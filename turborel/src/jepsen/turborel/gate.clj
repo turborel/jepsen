@@ -1,10 +1,10 @@
 (ns jepsen.turborel.gate
-  "Workloads and faults of features Turborel may not have yet. Each names
-  what it needs, settings and statements the server must recognize, and
-  asks the group once, as its clients set up or the fault is first injected.
-  Without them each operation completes at once, unperformed, as :ok with
-  :skipped saying why, so final phases end; the workload's checker reports
-  the test skipped and valid."
+  "Workloads and faults of features Turborel or its driver may not have.
+  Each names what it needs, settings and statements the server must
+  recognize or a probe of its own, and asks once, as its clients set up or
+  the fault is first injected. Without them each operation completes at
+  once, unperformed, as :ok with :skipped saying why, so final phases end;
+  the workload's checker reports the test skipped and valid."
   (:require [clojure.string :as str]
             [clojure.tools.logging :refer [info warn]]
             [jepsen.checker :as checker]
@@ -26,7 +26,8 @@
 
 (defn missing
   "What of need the group lacks, as a sentence, or nil if it has it all.
-  need is a map of :settings and :statements."
+  need is a map of :settings, :statements, and :probe, a function of the
+  test giving a reason it cannot run, or nil."
   [test need]
   (tc/with-admin-conn
     test 180000
@@ -35,7 +36,9 @@
                    (for [s (:settings need) :when (not (setting? conn s))]
                      (str "no setting " s))
                    (for [s (:statements need) :when (not (recognized? conn s))]
-                     (str "no statement " s)))]
+                     (str "no statement " s))
+                   (when-let [p (:probe need)]
+                     (when-let [why (p test)] [why])))]
         (when (seq gaps) (str/join "; " gaps))))))
 
 (defn gate

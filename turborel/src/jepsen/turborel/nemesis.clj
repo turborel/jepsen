@@ -7,7 +7,8 @@
 
   Faults are named by --nemesis, comma-separated; see `fault-names` and the
   sets `standard` and `all`."
-  (:require [clojure.set :as set]
+  (:require [clojure.java.shell :as shell]
+            [clojure.set :as set]
             [clojure.string :as str]
             [clojure.tools.logging :refer [info warn]]
             [jepsen [checker :as checker]
@@ -46,6 +47,7 @@
     :member             ; a member removed, a node added under a new number, a number reused (refused)
     :switchover         ; primacy handed to a named, caught-up member (skipped without --switchover-sql's statement)
     :seed               ; a member removed, then added again from a backup of the primary (skipped without --seed-setting)
+    :readdress          ; a member stopped, moved to a new address on the network, and started again
     :restart})          ; the whole group stopped by SIGTERM and started, or restarted node by node
 
 (def standard
@@ -483,6 +485,9 @@
                                      (update :next inc)
                                      (update :removed dissoc node))))
             (wipe-node! test db node)
+            ; A node is seeded only if its directory is not there yet.
+            (when (and (:remove-dir? op) (not (:lazyfs db)))
+              (c/on-nodes test [node] (fn [_ _] (c/su (c/exec :rm :-rf db/data-dir)))))
             (let [started (c/on-nodes test [node]
                                       (fn [t n] (db/start-node! t db n false)))]
               (assoc op :value {:added node, :number number, :members text
@@ -697,6 +702,15 @@
           (:role r)
           (do (Thread/sleep 1000) (recur)))))))
 
+(defn seeded-events
+  "How many `seeded` events node's log tells."
+  [test node]
+  (get (c/on-nodes test [node]
+                   (fn [_ _]
+                     (try (parse-long (str/trim (c/exec :grep :-c "\"event\":\"seeded\"" db/log-file)))
+                          (catch Exception _ 0))))
+       node))
+
 (defn seed-member!
   "Removes a member if no node is out of the group, takes a backup of the
   primary, copies it to the node out, and adds that node again with
@@ -717,13 +731,15 @@
               (fn [c] (tc/ddl! c (str "BACKUP DATABASE TO 'dir:" path "'"))))
             (copy-backup! test p node path)
             (swap! (:state db) assoc-in [:extra-config node]
-                   {(seed-key test) (str "\"dir:" path "\"")})
-            (let [added (add-member! test db {:f :add-member, :value node})]
+                   {(seed-key test) (str "\"" path "\"")})
+            (let [added (add-member! test db {:f :add-member, :value node
+                                               :remove-dir? true})]
               (swap! (:state db) update :extra-config dissoc node)
               (assoc op :value {:seeded node, :from p, :backup path
                                 :removed (:value removed), :added (:value added)
                                 :afterwards (when (:started (:value added))
-                                              (await-backup test node))})))
+                                              (await-backup test node))
+                                :seeded-events (seeded-events test node)})))
           (catch Exception e
             (swap! (:state db) update :extra-config dissoc node)
             (assoc op :value {:seeded node, :error (.getMessage e)})))))))
@@ -758,12 +774,116 @@
                            history)
             skip   (some (comp :skipped :value) ops)
             seeded (filter #(:started (:added (:value %))) ops)
-            stuck  (remove #(= "BACKUP" (:afterwards (:value %))) seeded)]
+            stuck  (remove #(= "BACKUP" (:afterwards (:value %))) seeded)
+            unseeded (filter #(zero? (or (:seeded-events (:value %)) 0)) seeded)]
         (cond-> {:valid?        (empty? stuck)
                  :attempted     (count ops)
                  :seeded        (count seeded)
+                 :no-seeded-event (vec (take 8 unseeded))
                  :never-serving (vec (take 8 stuck))}
           skip (assoc :skipped skip))))))
+
+;; A member at a new address
+
+(def docker-network
+  "The Docker network the nodes are on (docker/compose.yml)."
+  "jepsen")
+
+(defn- sh!
+  [& args]
+  (let [r (apply shell/sh args)]
+    (when-not (zero? (:exit r))
+      (throw (ex-info (str "failed: " (str/join " " args) ": " (:err r)) r)))
+    (str/trim (:out r))))
+
+(defn address
+  [node]
+  (sh! "docker" "inspect" "-f" "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}" node))
+
+(defn move!
+  "Moves node's container to a new address on the network, the old one
+  freed, trying up to five times for one it did not have, and points the
+  control node's /etc/hosts at it. Returns [old new]."
+  [node]
+  (let [old (address node)
+        new (loop [i 0]
+              (sh! "docker" "network" "disconnect" docker-network node)
+              (sh! "docker" "network" "connect" docker-network node)
+              (let [a (address node)]
+                (if (or (not= a old) (< 4 i)) a (recur (inc i)))))]
+    (sh! "sudo" "sed" "-i" (str "s/^[0-9.]* " node "$/" new " " node "/") "/etc/hosts")
+    [old new]))
+
+(defn member-joined?
+  "Does the primary's REPLICAS show node's member linked and heard from
+  within the last two seconds?"
+  [test db node]
+  (try
+    (tc/with-admin-conn test 5000
+      (fn [c]
+        (let [[connected heard] (first (tc/query c (str "SELECT IS_CONNECTED, LAST_HEARD_MS FROM"
+                                                        " INFORMATION_SCHEMA.REPLICAS WHERE MEMBER = ?")
+                                                 (int (db/member-number db node))))]
+          (and (= "YES" (some-> connected str str/trim))
+               (some? heard) (< (long heard) 2000)))))
+    (catch Exception _ false)))
+
+(defn readdress!
+  "Stops a member drawn at random, moves it to a new address, starts it
+  again, and waits up to a minute for it to say it is a backup or primary
+  and for the primary to hear it."
+  [test db op]
+  (let [node (rand/nth (vec (keys (:members @(:state db)))))]
+    (c/on-nodes test [node] (fn [_ _] (db/kill-node! db)))
+    (let [[old new] (move! node)
+          started  (c/on-nodes test [node] (fn [t n] (db/start-node! t db n false)))
+          t0       (System/currentTimeMillis)
+          joined   (loop []
+                     (let [r (db/node-role test node)]
+                       (cond (and (#{"BACKUP" "PRIMARY"} (:role r))
+                                  (member-joined? test db node))
+                             (- (System/currentTimeMillis) t0)
+
+                             (< (- (System/currentTimeMillis) t0) 60000)
+                             (do (Thread/sleep 1000) (recur))
+
+                             :else nil)))]
+      (assoc op :value {:node node, :old old, :new new, :started started
+                        :rejoined-ms joined}))))
+
+(defn readdress-package
+  [{:keys [faults db interval]}]
+  {:generator (when (:readdress faults)
+                (->> (gen/repeat {:type :info, :f :readdress})
+                     (gen/stagger (* 2 interval))))
+   :nemesis   (reify
+                n/Reflection
+                (fs [_] #{:readdress})
+                n/Nemesis
+                (setup! [this test] this)
+                (invoke! [_ test op] (readdress! test db op))
+                (teardown! [_ test]))
+   :perf      #{{:name  "readdress"
+                 :fs    #{:readdress}
+                 :start #{}
+                 :stop  #{}
+                 :color "#E9E0A0"}}})
+
+(defn readdress-checker
+  "Every member moved to a new address rejoined the group within a minute."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [ops   (filter #(and (= :nemesis (:process %)) (= :readdress (:f %))
+                                (map? (:value %)))
+                          history)
+            moved (filter #(not= (:old (:value %)) (:new (:value %))) ops)
+            lost  (remove #(:rejoined-ms (:value %)) ops)]
+        {:valid?          (empty? lost)
+         :moves           (count ops)
+         :new-addresses   (count moved)
+         :rejoined-ms     (mapv (comp :rejoined-ms :value) ops)
+         :never-rejoined  (vec (take 8 lost))}))))
 
 ;; Composition
 
@@ -824,6 +944,7 @@
                     (torn-write-package sopts)
                     (member-package sopts)
                     (switchover-package sopts)
+                    (readdress-package sopts)
                     (seed-package sopts)]
                    [(nc/packet-package copts)
                     (nc/file-corruption-package copts)

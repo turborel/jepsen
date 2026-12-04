@@ -39,7 +39,7 @@
         test 1 false
         (fn [c]
           (tc/ddl! c (str "SET DATABASE " (:read-only-setting test) " = "
-                          (if on? "ON" "OFF")))))
+                          (if on? "'ON'" "'OFF'")))))
       (assoc op :type :ok)
       (catch Throwable t
         (let [s (tc/sql-state t)]

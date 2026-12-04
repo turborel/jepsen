@@ -47,22 +47,21 @@
 
 (defn group-url
   "A URL naming every node, which the driver tries in an order drawn at random,
-  keeping the one that takes changes (target=read-write); of the server's
-  one database, or of the one named database names, where a server serves
-  several."
-  ([test] (group-url test nil))
-  ([test database]
-    (str "jdbc:turborel://"
-         (str/join "," (map #(str % ":" client-port) (:nodes test)))
-         "/" database "?"
-         (str/join "&" (concat (base-params test)
-                               ["target=read-write" "load_balance=random"])))))
+  keeping the one that takes changes (target=read-write)."
+  [test]
+  (str "jdbc:turborel://"
+       (str/join "," (map #(str % ":" client-port) (:nodes test)))
+       "/?"
+       (str/join "&" (concat (base-params test)
+                             ["target=read-write" "load_balance=random"]))))
 
 (defn node-url
-  "A URL of one node, whatever its role."
-  [test node]
-  (str "jdbc:turborel://" node ":" client-port "/?"
-       (str/join "&" (base-params test))))
+  "A URL of one node, whatever its role, of its default database or the one
+  named database names."
+  ([test node] (node-url test node nil))
+  ([test node database]
+   (str "jdbc:turborel://" node ":" client-port "/" database "?"
+        (str/join "&" (base-params test)))))
 
 (def direct-executor
   "turborel-jdbc's setNetworkTimeout does not use its executor, but JDBC asks
@@ -297,14 +296,21 @@
 (defn conn!
   "The open connection of holder, made if none is: to the group, keeping the
   node that takes changes, or with --routing pinned to the client's own node
-  alone, whatever its role."
+  alone, whatever its role. A holder of a database served beside the
+  default connects to that database of the test's first node, as each node
+  serves its own."
   ^Connection [holder test]
   (or @holder
       (reset! holder
               (let [{:keys [node database]} (meta holder)]
-                (open-retrying! test (if (and node (= :pinned (:routing test)))
-                                       (node-url test node)
-                                       (group-url test database)))))))
+                (open-retrying! test (cond database
+                                           (node-url test (first (:nodes test)) database)
+
+                                           (and node (= :pinned (:routing test)))
+                                           (node-url test node)
+
+                                           :else
+                                           (group-url test)))))))
 
 (defn drop-conn!
   [holder]
@@ -362,8 +368,10 @@
     (try
       (let [conn (conn! holder test)]
         (vreset! phase :role)
-        ; A server alone (--standalone) has no replicas, and takes changes.
-        (let [r (if (or (false? (:role-check test)) (:standalone test))
+        ; A server alone (--standalone), or a database served beside the
+        ; default, has no replicas, and takes changes.
+        (let [r (if (or (false? (:role-check test)) (:standalone test)
+                        (:database (meta holder)))
                   {:role "PRIMARY"}
                   (role conn))]
           (when-not (= "PRIMARY" (:role r))
