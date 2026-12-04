@@ -299,9 +299,10 @@ jobs:
              free -m | sed -n 2,3p
              df -m / /var/lib/docker 2>/dev/null | tail -n +2
              docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' 2>/dev/null
-             # turboreld's own resident memory, and the node's page cache.
+             # turboreld's own resident memory, the node's page cache, and
+             # how often its cgroup killed a process for memory.
              for n in $(docker ps --format '{{.Names}}' | grep -E '^n[0-9]$'); do
-               docker exec "$n" sh -c 'p=$(pgrep -x turboreld | head -1); echo "'"$n"' turboreld $(grep -E "VmRSS|VmHWM" /proc/$p/status 2>/dev/null | tr -s " \t" " " | tr "\n" " ") cache=$(grep -E "^file " /sys/fs/cgroup/memory.stat 2>/dev/null | cut -d" " -f2)"' 2>/dev/null
+               docker exec "$n" sh -c 'p=$(pgrep -x turboreld | head -1); echo "'"$n"' turboreld $(grep -E "VmRSS|VmHWM" /proc/$p/status 2>/dev/null | tr -s " \t" " " | tr "\n" " ") cache=$(grep -E "^file " /sys/fs/cgroup/memory.stat 2>/dev/null | cut -d" " -f2) $(grep oom_kill /sys/fs/cgroup/memory.events 2>/dev/null | tr "\n" " ")"' 2>/dev/null
              done
              sleep 30
            done) 2>&1 | sed -u 's/^/[runner] /' | tee runner-watch.log &

@@ -5,7 +5,8 @@
 #   JEPSEN_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub docker compose up -d n1 n2 n3 n4 n5
 #
 # Nodes are privileged: Jepsen's nemeses change iptables, tc and the clock,
-# signal processes, and lazyfs needs /dev/fuse.
+# signal processes, and lazyfs needs /dev/fuse. Each is held to 2 GiB of
+# memory.
 
 x-node: &node
   build:
@@ -22,6 +23,11 @@ x-node: &node
     - ${JEPSEN_AUTHORIZED_KEYS:?the control node's SSH public key}:/run/jepsen/authorized_keys:ro
   networks:
     - jepsen
+  # Nine nodes and the control node share one runner: a node is held to
+  # 2 GiB, so one whose turboreld outgrows that is killed by its own
+  # cgroup, as a kill would, rather than the runner by the kernel.
+  mem_limit: 2g
+  memswap_limit: 2g
 
 services:
   n1: { <<: *node, hostname: n1, container_name: n1 }
