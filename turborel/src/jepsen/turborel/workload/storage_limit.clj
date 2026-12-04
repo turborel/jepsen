@@ -20,6 +20,7 @@
 
   The workload needs the setting; without it, it is skipped."
   (:require [clojure.string :as str]
+            [clojure.tools.logging :refer [info]]
             [jepsen [checker :as checker]
                     [client :as client]
                     [control :as c]
@@ -75,7 +76,17 @@
   (setup! [this test]
     (when-not (gate/ask! g test)
       (tc/create-tables!
-        test [[table (str "CREATE TABLE " table " (ID INTEGER PRIMARY KEY, FILLER VARCHAR(2000) NOT NULL)")]])))
+        test [[table (str "CREATE TABLE " table " (ID INTEGER PRIMARY KEY, FILLER VARCHAR(2000) NOT NULL)")]])
+      (locking table
+        ; The settings each node runs with, as its memory is watched.
+        (doseq [node (:nodes test)]
+          (try (let [^java.sql.Connection c (tc/open! test (tc/node-url test node))]
+                 (try (.setAutoCommit c true)
+                      (info node "runs with"
+                            (tc/query c (str "SELECT SETTING_NAME, SETTING_VALUE, VALUE_SOURCE FROM INFORMATION_SCHEMA.SETTINGS"
+                                             " WHERE SETTING_NAME IN ('MEMORY.BUDGET_BYTES', 'STORAGE.POOL_BYTES', 'STORAGE.MAX_BYTES')")))
+                      (finally (tc/close! c))))
+               (catch Exception e (info node "settings unread:" (.getMessage e))))))))
 
   (invoke! [this test op]
     (or (gate/shut g op)
