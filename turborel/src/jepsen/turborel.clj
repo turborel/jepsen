@@ -216,9 +216,12 @@
            (apply dissoc workload workload-keys)
            {:name      (str "turborel " (name workload-name) " "
                             (name (:isolation opts :serializable)) " "
-                            (if (seq faults)
-                              (str/join "," (map name (sort faults)))
-                              "none")
+                            ; The store names a directory by the test's
+                            ; name, which every fault's name would make too
+                            ; long for a file system.
+                            (cond (= faults nemesis/all) "all"
+                                  (seq faults) (str/join "," (map name (sort faults)))
+                                  :else "none")
                             (when (= :pinned (:routing opts)) " pinned"))
             :os        debian/os
             :db        db
