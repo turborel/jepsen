@@ -106,8 +106,11 @@
                       (tc/execute! c (str "DELETE FROM " table " WHERE ID < ?") (int to))
                       to))
           :du     (assoc op :type :ok, :value (c/on-nodes test (fn [_ _] (du))))
-          :raise  (let [r (raise! test (* 4 (:storage-limit test)))]
-                    (assoc op :type (if (every? #{:ok} (vals r)) :ok :info), :value r)))))
+          :raise  (let [r (raise! test (* 4 (:storage-limit test)))
+                        ok? (every? #{:ok} (vals r))]
+                    ; Tried again a second later, not at once, while nodes are down.
+                    (when-not ok? (Thread/sleep 1000))
+                    (assoc op :type (if ok? :ok :info), :value r)))))
 
   (teardown! [this test])
   (close! [this test] (tc/drop-conn! conn)))
