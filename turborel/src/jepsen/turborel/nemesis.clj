@@ -427,7 +427,9 @@
            (catch java.sql.SQLException e
              [(if (= "25000" (.getSQLState e)) :refused :serving) (tc/error-of :removed e)])
            (finally (tc/close! conn))))
-    (catch Exception e [:unreachable (tc/error-of :removed e)])))
+    ; A removed member may refuse the login itself, as it refuses statements.
+    (catch Exception e
+      [(if (= "25000" (tc/sql-state e)) :refused :unreachable) (tc/error-of :removed e)])))
 
 (defn removed-refuses?
   "Does a removed node refuse statements within 30 s, as a removed member
