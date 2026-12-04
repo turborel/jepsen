@@ -133,7 +133,9 @@ gh workflow run turborel.yml -f workload=append -f nemesis=partition,kill -f iso
 ```
 
 `workload=all` runs every workload, and `workload=nightly` the nightly
-matrix. The `turborel-repro` workflow runs `jepsen.turborel.repro.identity`,
+matrix. Each node's container is held to 2 GiB of memory, and each
+job logs the runner's memory and disk, each turboreld's resident memory
+and each node's out-of-memory kills every 30 s. The `turborel-repro` workflow runs `jepsen.turborel.repro.identity`,
 which checks identity values returned by FINAL TABLE outside Jepsen, by
 prepared and plain statements, and `repro/monotonic_probe.c`, which shows
 how CLOCK_MONOTONIC looks to a process under each way the clock fault runs
