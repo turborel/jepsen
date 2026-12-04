@@ -136,6 +136,14 @@
     (with-open [rs (.executeQuery ps)]
       (row-seq rs))))
 
+(defn direct-query
+  "Runs sql directly, unprepared, as EXPLAIN must be, returning a vector of
+  row vectors."
+  [^Connection conn sql]
+  (with-open [st (.createStatement conn)
+              rs (.executeQuery st sql)]
+    (row-seq rs)))
+
 (defn execute!
   "Runs a statement with params, returning its update count."
   [^Connection conn sql & params]

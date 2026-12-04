@@ -70,9 +70,14 @@
 
 (defn- with-default
   "Calls (f conn) on an autocommit connection to the first node's default
-  database."
+  database, connecting again for up to a minute while the node is down."
   [test f]
-  (let [^Connection c (tc/open! test (tc/node-url test (first (:nodes test))))]
+  (let [deadline (+ (System/currentTimeMillis) 60000)
+        ^Connection c (loop []
+                        (let [r (try (tc/open! test (tc/node-url test (first (:nodes test))))
+                                     (catch Exception e
+                                       (if (< (System/currentTimeMillis) deadline) ::again (throw e))))]
+                          (if (= ::again r) (do (Thread/sleep 1000) (recur)) r)))]
     (try (.setAutoCommit c true) (f c)
          (finally (tc/close! c)))))
 

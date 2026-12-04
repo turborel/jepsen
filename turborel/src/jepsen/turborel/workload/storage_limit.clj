@@ -132,7 +132,7 @@
                                 (< x 0.75) {:f :insert}
                                 :else      {:f :read})))
      :final-generator (gen/phases
-                        (gen/until-ok (gen/repeat {:f :raise}))
+                        (gen/on-threads #{0} (gen/until-ok (gen/repeat {:f :raise})))
                         (gen/until-ok (gen/repeat {:f :insert}))
                         (gen/until-ok (gen/repeat {:f :read})))
      :checker         (gate/checker g (checker))}))

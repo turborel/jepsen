@@ -84,7 +84,7 @@
               (tc/execute! c (str "SET " setting " = " members))
               (let [spread (grouped (tc/query c query))
                     plan   (str/join "\n" (map (comp str first)
-                                               (tc/query c (str "EXPLAIN ANALYZE " query))))]
+                                               (tc/direct-query c (str "EXPLAIN ANALYZE " query))))]
                 (tc/execute! c (str "SET " setting " = 0"))
                 (let [alone (grouped (tc/query c query))]
                   {:spread spread, :alone alone
