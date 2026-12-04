@@ -12,7 +12,8 @@
   all and by file (:du), to show the cap holding on disk; the checker
   reports the most each node held, and of what.
 
-  Checked: no acknowledged insert is lost but by a delete that may have
+  Checked: every node says it runs with the cap until it is raised;
+  no acknowledged insert is lost but by a delete that may have
   run; inserts fail only for the limit (class 53), a lost connection, a
   rollback (class 40), a node not taking changes (class 25) or a session
   opened again, never for a full disk or an I/O error; reads succeed once
@@ -69,6 +70,22 @@
        :entries (into (sorted-map) (rest rows))})
     (catch Exception e {:error (.getMessage e)})))
 
+(defn caps
+  "The limit each node says it runs with: a map of node to its value and
+  source in INFORMATION_SCHEMA.SETTINGS, or to why it could not be asked."
+  [test]
+  (into (sorted-map)
+        (for [node (:nodes test)]
+          [node (try (let [^java.sql.Connection c (tc/open! (assoc test :connect-timeout 2 :socket-timeout 3000)
+                                                            (tc/node-url test node))]
+                       (try (.setAutoCommit c true)
+                            (let [[v src] (first (tc/query c (str "SELECT SETTING_VALUE, VALUE_SOURCE FROM INFORMATION_SCHEMA.SETTINGS"
+                                                                  " WHERE SETTING_NAME = ?")
+                                                           (:storage-limit-setting test)))]
+                              {:value (some-> v str str/trim parse-long), :source (some-> src str str/trim)})
+                            (finally (tc/close! c))))
+                     (catch Exception e {:unasked (.getMessage e)}))])))
+
 (defrecord Client [conn g]
   client/Client
   (open! [this test node] (assoc this :conn (tc/conn-state node)))
@@ -106,6 +123,7 @@
                       (tc/execute! c (str "DELETE FROM " table " WHERE ID < ?") (int to))
                       to))
           :du     (assoc op :type :ok, :value (c/on-nodes test (fn [_ _] (du))))
+          :caps   (assoc op :type :ok, :value (caps test))
           :raise  (let [r (raise! test (* 4 (:storage-limit test)))
                         ok? (every? #{:ok} (vals r))]
                     ; Tried again a second later, not at once, while nodes are down.
@@ -144,11 +162,24 @@
             raised   (when raise (filter #(and (= :ok (:type %)) (< (:index raise) (:index %)))
                                          inserts))
             final    (last reads)
-            lost     (when final (remove #(or (< % freed) ((:value final) %)) acked))]
+            lost     (when final (remove #(or (< % freed) ((:value final) %)) acked))
+            ; Before the raise was asked for, every node that answered
+            ; runs with the cap its configuration gives.
+            raise-at (or (some-> (first (filter #(= :raise (:f %)) ops)) :index) Long/MAX_VALUE)
+            uncapped (->> done
+                          (filter #(and (= :caps (:f %)) (< (:index %) raise-at)))
+                          (mapcat (fn [op] (keep (fn [[n v]]
+                                                   (when (and (contains? v :value)
+                                                              (not= (:storage-limit test) (:value v)))
+                                                     {:index (:index op), :node n, :cap v}))
+                                                 (:value op)))))]
         {:valid?            (boolean
                               (and (some? final) (empty? lost) (empty? unclean)
+                                   (empty? uncapped)
                                    (or (nil? limited) (seq after))
                                    (some? raise) (seq raised)))
+         :nodes-without-the-cap (vec (take 8 uncapped))
+         :uncapped-count    (count uncapped)
          :acknowledged-rows (count acked)
          :limit-refusals    (count (filter #(some-> (:sqlstate (:error %)) (str/starts-with? "53"))
                                            inserts))
@@ -174,7 +205,8 @@
      :client          (Client. nil g)
      :generator       (fn [_ _]
                         (let [x (rand/double)]
-                          (cond (< x 0.03) {:f :du}
+                          (cond (< x 0.01) {:f :caps}
+                                (< x 0.03) {:f :du}
                                 (< x 0.05) {:f :free}
                                 (< x 0.75) {:f :insert}
                                 :else      {:f :read})))
