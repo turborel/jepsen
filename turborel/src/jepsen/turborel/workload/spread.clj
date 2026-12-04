@@ -121,9 +121,10 @@
                         (filter #(and (= :read (:f %)) (#{:fail :info} (:type %))))
                         (map (comp :sqlstate :error))
                         frequencies)]
-        {:valid?          (and (seq reads) (empty? differ) (empty? off) (empty? rows)
-                               ; Some read spread, or nothing here was tested.
-                               (pos? (reduce + (keep (comp :on-members :value) reads))))
+        {:valid?          (boolean
+                            (and (seq reads) (empty? differ) (empty? off) (empty? rows)
+                                 ; Some read spread, or nothing here was tested.
+                                 (pos? (reduce + (keep (comp :on-members :value) reads)))))
          :reads           (count reads)
          :plans-spread    (count (filter (comp :plan-spread? :value) reads))
          :morsels-on-members (reduce + (keep (comp :on-members :value) reads))

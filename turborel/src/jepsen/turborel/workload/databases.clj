@@ -55,7 +55,7 @@
 (def sort-query
   "A sort of every row the victim's ROWS_IN holds, against itself."
   (str "SELECT A.ID, B.ID FROM ROWS_IN A, ROWS_IN B"
-       " ORDER BY A.PAD, B.PAD DESC FETCH FIRST 1 ROWS ONLY"))
+       " ORDER BY A.FILLER, B.FILLER DESC FETCH FIRST 1 ROWS ONLY"))
 
 (defn probe
   "Why the driver cannot connect to a database served beside the default,
@@ -114,7 +114,7 @@
                 (tc/ddl! c (str "CREATE SCHEMA AUTHORIZATION " (str/upper-case tc/user))))
               (when-not (tc/table-exists? c "ACCTS")
                 (tc/ddl! c "CREATE TABLE ACCTS (ID INTEGER PRIMARY KEY, BALANCE BIGINT NOT NULL)")
-                (tc/ddl! c "CREATE TABLE ROWS_IN (ID INTEGER PRIMARY KEY, PAD VARCHAR(2000) NOT NULL)")
+                (tc/ddl! c "CREATE TABLE ROWS_IN (ID INTEGER PRIMARY KEY, FILLER VARCHAR(2000) NOT NULL)")
                 (doseq [i (range accounts)]
                   (tc/execute! c "INSERT INTO ACCTS VALUES (?, ?)" (int i) (long balance))))
               (finally (tc/close! c))))))))
@@ -190,10 +190,11 @@
                                                  (#{:read :transfer :insert} (:f %)))
                                            kept-ops)))
             final-state (:value (last (filter #(and (= :state (:f %)) (= :ok (:type %))) kept-ops)))]
-        {:valid?           (and (empty? bad-sum) (empty? lost) (empty? leaked)
-                                (pos? served-during)
-                                (or (nil? broken) (pos? served-after))
-                                (= "OPEN" final-state))
+        {:valid?           (boolean
+                             (and (empty? bad-sum) (empty? lost) (empty? leaked)
+                                  (pos? served-during)
+                                  (or (nil? broken) (pos? served-after))
+                                  (= "OPEN" final-state)))
          :wrong-totals     bad-sum
          :lost             lost
          :victim-refused   (frequencies (keep (comp :sqlstate :error) (of victim)))

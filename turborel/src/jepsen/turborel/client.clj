@@ -47,13 +47,16 @@
 
 (defn group-url
   "A URL naming every node, which the driver tries in an order drawn at random,
-  keeping the one that takes changes (target=read-write)."
+  keeping the one that takes changes (target=read-write), or the first it
+  reaches if the test's :target is \"any\", as for a database held read
+  only, where no node takes changes."
   [test]
   (str "jdbc:turborel://"
        (str/join "," (map #(str % ":" client-port) (:nodes test)))
        "/?"
        (str/join "&" (concat (base-params test)
-                             ["target=read-write" "load_balance=random"]))))
+                             [(str "target=" (:target test "read-write"))
+                              "load_balance=random"]))))
 
 (defn node-url
   "A URL of one node, whatever its role, of its default database or the one

@@ -211,7 +211,7 @@
                             judged)
             lines   (keep :timeline (:value restore))
             shared  (into {} (filter (fn [[_ n]] (< 1 n)) (frequencies lines)))]
-        {:valid?            (and (some? restore) (seq judged) (empty? bad) (empty? shared))
+        {:valid?            (boolean (and (some? restore) (seq judged) (empty? bad) (empty? shared)))
          :restore-points    (count points)
          :restored          (vec judged)
          :wrong             (vec bad)

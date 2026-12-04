@@ -53,7 +53,7 @@
   (setup! [this test]
     (when-not (gate/ask! g test)
       (tc/create-tables!
-        test [[table (str "CREATE TABLE " table " (ID INTEGER PRIMARY KEY, PAD VARCHAR(2000) NOT NULL)")]])))
+        test [[table (str "CREATE TABLE " table " (ID INTEGER PRIMARY KEY, FILLER VARCHAR(2000) NOT NULL)")]])))
 
   (invoke! [this test op]
     (or (gate/shut g op)
@@ -62,7 +62,7 @@
                         ids (vec (range (- hi batch) hi))]
                     (tc/with-txn [c conn test (assoc op :value ids) true]
                       (doseq [id ids]
-                        (tc/execute! c (str "INSERT INTO " table " (ID, PAD) VALUES (?, ?)")
+                        (tc/execute! c (str "INSERT INTO " table " (ID, FILLER) VALUES (?, ?)")
                                      (int id) pad))
                       ids))
           :read   (tc/with-txn [c conn test op false]
@@ -108,9 +108,10 @@
                                          inserts))
             final    (last reads)
             lost     (when final (remove #(or (< % freed) ((:value final) %)) acked))]
-        {:valid?            (and (some? final) (empty? lost) (empty? unclean)
-                                 (or (nil? limited) (seq after))
-                                 (some? raise) (boolean (seq raised)))
+        {:valid?            (boolean
+                              (and (some? final) (empty? lost) (empty? unclean)
+                                   (or (nil? limited) (seq after))
+                                   (some? raise) (seq raised)))
          :acknowledged-rows (count acked)
          :limit-refusals    (count (filter #(some-> (:sqlstate (:error %)) (str/starts-with? "53"))
                                            inserts))

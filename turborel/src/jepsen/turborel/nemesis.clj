@@ -647,7 +647,8 @@
 
 (defn switchover-checker
   "The switchovers: how many the group took, and those it took that did not
-  leave the named member primary in one view change. The workload judges
+  leave the named member primary in a later view. A view's primary follows
+  from its number, so one view change may skip numbers. The workload judges
   the reads across them."
   []
   (reify checker/Checker
@@ -657,14 +658,14 @@
                                      (map? (:value %)))))
             skip  (some (comp :skipped :value) ops)
             taken (filter #(= :ok (:result (:value %))) ops)
-            off   (remove #(and (= "PRIMARY" (:to-role (:value %)))
-                                (some-> (:view-before (:value %)) inc
-                                        (= (:view-after (:value %)))))
+            off   (remove #(let [{:keys [to-role view-before view-after]} (:value %)]
+                             (and (= "PRIMARY" to-role) view-before view-after
+                                  (< view-before view-after)))
                           taken)]
         (cond-> {:valid?    true
                  :attempted (count ops)
                  :taken     (count taken)
-                 :not-one-view-to-the-named (vec (take 8 off))}
+                 :named-not-primary-after (vec (take 8 off))}
           skip (assoc :skipped skip))))))
 
 ;; A member seeded from a backup
@@ -707,7 +708,7 @@
   [test node]
   (get (c/on-nodes test [node]
                    (fn [_ _]
-                     (try (parse-long (str/trim (c/exec :grep :-c "\"event\":\"seeded\"" db/log-file)))
+                     (try (parse-long (str/trim (c/exec :grep :-c "\"change\":\"seeded\"" db/log-file)))
                           (catch Exception _ 0))))
        node))
 
@@ -800,19 +801,22 @@
   [node]
   (sh! "docker" "inspect" "-f" "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}" node))
 
+(def moved
+  "How many times the readdress fault has moved a node, which numbers the
+  next address it gives."
+  (atom 0))
+
 (defn move!
-  "Moves node's container to a new address on the network, the old one
-  freed, trying up to five times for one it did not have, and points the
-  control node's /etc/hosts at it. Returns [old new]."
+  "Moves node's container to a new address on the network, one of
+  172.28.100.0/24 (docker/compose.yml), where Docker puts no node itself,
+  and points the control node's /etc/hosts at it. Returns [old new]."
   [node]
   (let [old (address node)
-        new (loop [i 0]
-              (sh! "docker" "network" "disconnect" docker-network node)
-              (sh! "docker" "network" "connect" docker-network node)
-              (let [a (address node)]
-                (if (or (not= a old) (< 4 i)) a (recur (inc i)))))]
+        new (str "172.28.100." (+ 2 (mod (swap! moved inc) 250)))]
+    (sh! "docker" "network" "disconnect" docker-network node)
+    (sh! "docker" "network" "connect" "--ip" new docker-network node)
     (sh! "sudo" "sed" "-i" (str "s/^[0-9.]* " node "$/" new " " node "/") "/etc/hosts")
-    [old new]))
+    [old (address node)]))
 
 (defn member-joined?
   "Does the primary's REPLICAS show node's member linked and heard from

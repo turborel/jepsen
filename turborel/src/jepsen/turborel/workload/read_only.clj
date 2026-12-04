@@ -32,15 +32,29 @@
        (catch Exception _ nil)))
 
 (defn- switch!
+  "Sets the switch on the node that says it is primary, asking each node by
+  its own address, as a node of a database held read only takes no change
+  and so is never the one target=read-write keeps."
   [test op]
-  (let [on? (:value op)]
+  (let [on? (:value op)
+        sent (volatile! false)]
     (try
-      (tc/with-admin-conn
-        test 1 false
-        (fn [c]
-          (tc/ddl! c (str "SET DATABASE " (:read-only-setting test) " = "
-                          (if on? "'ON'" "'OFF'")))))
-      (assoc op :type :ok)
+      (loop [[node & more] (rand/shuffle (:nodes test))]
+        (if-not node
+          (assoc op :type :fail, :error :no-primary)
+          (let [r (try (let [^Connection c (tc/open! test (tc/node-url test node))]
+                         (try (.setAutoCommit c true)
+                              (when (= "PRIMARY" (:role (tc/role c)))
+                                (vreset! sent true)
+                                (tc/ddl! c (str "SET DATABASE " (:read-only-setting test) " = "
+                                                (if on? "'ON'" "'OFF'")))
+                                :done)
+                              (finally (tc/close! c))))
+                       (catch Throwable t
+                         (if @sent (throw t) nil)))]
+            (if r
+              (assoc op :type :ok, :node node)
+              (recur more)))))
       (catch Throwable t
         (let [s (tc/sql-state t)]
           (assoc op
@@ -101,7 +115,7 @@
             lost    (when final
                       (remove (:value final) (map :value inserts)))
             in-reads (filter inside? reads)]
-        {:valid?                (and (some? final) (empty? written) (empty? lost))
+        {:valid?                (boolean (and (some? final) (empty? written) (empty? lost)))
          :read-only-windows     (count ws)
          :written-while-read-only (vec (take 8 written))
          :reads-while-read-only (count in-reads)
@@ -117,7 +131,10 @@
   [opts]
   (let [g  (gate/gate {:settings [(:read-only-setting opts)]})
         on (atom false)]
-    {:client          (Client. nil g)
+    ; While the switch is on no node takes changes, so clients connect to
+    ; any node, and a transaction is refused on a backup by the role check.
+    {:target          "any"
+     :client          (Client. nil g)
      :generator       (fn [_ _]
                         (let [x (rand/double)]
                           (cond (< x 0.02) {:f :switch, :value (swap! on not)}

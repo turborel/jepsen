@@ -37,3 +37,8 @@ services:
 networks:
   jepsen:
     name: jepsen
+    # A subnet of its own, so the readdress fault can give a node a chosen
+    # new address; nodes start at the low addresses.
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
