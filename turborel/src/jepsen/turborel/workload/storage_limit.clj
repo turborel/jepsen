@@ -160,8 +160,8 @@
      :client          (Client. nil g)
      :generator       (fn [_ _]
                         (let [x (rand/double)]
-                          (cond (< x 0.01) {:f :du}
-                                (< x 0.03) {:f :free}
+                          (cond (< x 0.03) {:f :du}
+                                (< x 0.05) {:f :free}
                                 (< x 0.75) {:f :insert}
                                 :else      {:f :read})))
      :final-generator (gen/phases

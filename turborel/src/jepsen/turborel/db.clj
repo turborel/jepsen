@@ -100,8 +100,10 @@
          "\n"
          (when-let [b (:storage-max-bytes test)]
            ; A small pool, as the room a checkpoint keeps within the limit
-           ; is twice the pool.
-           (str "[STORAGE]\nMAX_BYTES = " b "\nPOOL_BYTES = 16_777_216\n\n"))
+           ; is twice the pool, and a small budget, as five nodes and the
+           ; control node share one runner's memory.
+           (str "[STORAGE]\nMAX_BYTES = " b "\nPOOL_BYTES = 16_777_216\n\n"
+                "[MEMORY]\nBUDGET_BYTES = 268_435_456\n\n"))
          "[LOCKS]\n"
          "WAIT = " (if (:lock-wait test true) "true" "false") "\n"
          "TIMEOUT_MS = 5_000\n"
