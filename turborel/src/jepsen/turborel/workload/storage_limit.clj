@@ -8,6 +8,9 @@
   has taken them. At the end the limit is raised fourfold on every node, by
   SET DATABASE on each, and an insert and a read must succeed.
 
+  Now and then a client records the bytes each node's directory holds
+  (:du), to show the cap holding on disk.
+
   Checked: no acknowledged insert is lost but by a delete that may have
   run; inserts fail only for the limit (class 53), a lost connection, a
   rollback (class 40), a node not taking changes (class 25) or a session
@@ -18,10 +21,12 @@
   (:require [clojure.string :as str]
             [jepsen [checker :as checker]
                     [client :as client]
+                    [control :as c]
                     [generator :as gen]
                     [history :as h]
                     [random :as rand]]
             [jepsen.turborel [client :as tc]
+                             [db :as db]
                              [gate :as gate]]))
 
 (def table "SL_ROWS")
@@ -72,6 +77,11 @@
                     (tc/with-txn [c conn test (assoc op :value to) true]
                       (tc/execute! c (str "DELETE FROM " table " WHERE ID < ?") (int to))
                       to))
+          :du     (assoc op :type :ok
+                         :value (c/on-nodes test
+                                            (fn [_ _]
+                                              (try (first (str/split (c/su (c/exec :du :-sb db/base-dir)) #"\s"))
+                                                   (catch Exception _ nil)))))
           :raise  (let [r (raise! test (* 4 (:storage-limit test)))]
                     (assoc op :type (if (every? #{:ok} (vals r)) :ok :info), :value r)))))
 
@@ -128,7 +138,8 @@
      :client          (Client. nil g)
      :generator       (fn [_ _]
                         (let [x (rand/double)]
-                          (cond (< x 0.03) {:f :free}
+                          (cond (< x 0.01) {:f :du}
+                                (< x 0.03) {:f :free}
                                 (< x 0.75) {:f :insert}
                                 :else      {:f :read})))
      :final-generator (gen/phases
