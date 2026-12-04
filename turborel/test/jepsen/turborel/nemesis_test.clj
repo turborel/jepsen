@@ -1,5 +1,7 @@
 (ns jepsen.turborel.nemesis-test
   (:require [clojure.test :refer [deftest is testing]]
+            [jepsen [checker :as checker]
+                    [history :as h]]
             [jepsen.turborel [db :as db]
                              [nemesis :as nemesis]]))
 
@@ -59,3 +61,57 @@
                                 :seed-setting "REPLICATION.SEED_FROM"})]
       (is (:nemesis pkg))
       (is (:generator pkg)))))
+
+(defn- nemesis-history
+  [ops]
+  (h/history (map-indexed (fn [i op] (assoc op :index i, :time i, :process :nemesis, :type :info))
+                          ops)))
+
+(def removal
+  [{:f :remove-member, :value nil}
+   {:f :remove-member, :value {:removed "n5", :number 5, :afterwards :serving
+                               :answer :answered}}])
+
+(defn- members-verdict
+  [ops]
+  (checker/check (nemesis/member-checker) {:nodes ["n1" "n2" "n3" "n4" "n5"]}
+                 (nemesis-history ops) {}))
+
+(deftest removed-member-serving-test
+  (testing "a removed member that reached the group and served fails"
+    (let [r (members-verdict removal)]
+      (is (false? (:valid? r)))
+      (is (= 1 (count (:removed-serving r))))))
+  (testing "so does one cut off by a partition healed before its removal"
+    (is (false? (:valid? (members-verdict
+                           (concat [{:f :start-partition, :value :one}
+                                    {:f :start-partition
+                                     :value [:isolated {"n5" #{"n1" "n2" "n3" "n4"}
+                                                        "n1" #{"n5"} "n2" #{"n5"}
+                                                        "n3" #{"n5"} "n4" #{"n5"}}]}
+                                    {:f :stop-partition, :value nil}
+                                    {:f :stop-partition, :value :network-healed}]
+                                   removal))))))
+  (testing "one a partition cut off another node alone fails"
+    (is (false? (:valid? (members-verdict
+                           (concat [{:f :start-partition, :value :one}
+                                    {:f :start-partition
+                                     :value [:isolated {"n2" #{"n1" "n3" "n4" "n5"}
+                                                        "n1" #{"n2"} "n3" #{"n2"}
+                                                        "n4" #{"n2"} "n5" #{"n2"}}]}]
+                                   removal))))))
+  (testing "one cut off from a majority from its removal until it served is told"
+    (let [r (members-verdict
+              (concat [{:f :start-partition, :value :one}
+                       {:f :start-partition
+                        :value [:isolated {"n5" #{"n1" "n2" "n3" "n4"}
+                                           "n1" #{"n5"} "n2" #{"n5"}
+                                           "n3" #{"n5"} "n4" #{"n5"}}]}]
+                      removal))]
+      (is (true? (:valid? r)))
+      (is (= 1 (count (:removed-serving-cut-off r))))))
+  (testing "as is one whose majority was paused"
+    (is (true? (:valid? (members-verdict
+                          (concat [{:f :pause, :value :majority}
+                                   {:f :pause, :value {"n1" :paused, "n2" :paused, "n3" :paused}}]
+                                  removal)))))))

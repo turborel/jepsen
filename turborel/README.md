@@ -107,8 +107,8 @@ bits in and truncates one node's files. `disk-full` fills one node's data
 file system, and `disk-full-majority` a majority's, the primary's among them,
 each until its turboreld fails a write. `member` removes and adds members by `ALTER DATABASE
 REPLICATION MEMBERS` and offers a used member number again, and checks a
-removed member refuses statements, a check told rather than failed under
-faults that cut members off. `switchover`
+removed member refuses statements, but one the history shows cut off from
+a majority, by a partition or pauses, from its removal until it served. `switchover`
 hands primacy to a named member by `ALTER DATABASE REPLICATION PRIMARY TO`,
 and `seed` adds a member again made from a backup of the primary
 (`REPLICATION.SEED_BACKUP`); either is skipped where the server lacks the

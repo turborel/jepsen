@@ -292,6 +292,16 @@ jobs:
           EXTRA: ${{ matrix.extra }}
         run: |
           set +e
+          # The runner's memory and disk every 30 s, and each node's, so a
+          # run the runner ends is told by what it ran short of.
+          (while true; do
+             echo "== runner $(date -u +%H:%M:%S)"
+             free -m | sed -n 2,3p
+             df -m / /var/lib/docker 2>/dev/null | tail -n +2
+             docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' 2>/dev/null
+             sleep 30
+           done) > runner-watch.log 2>&1 &
+          watch=$!
           # EXTRA is split into words on purpose: it holds further options.
           lein run test \
             --workload "$WORKLOAD" --nemesis "$NEMESIS" --isolation "$ISOLATION" \
@@ -302,8 +312,19 @@ jobs:
             --cli-binary "$GITHUB_WORKSPACE/dist/turborel" \
             $EXTRA 2>&1 | tee jepsen-run.log
           code=${PIPESTATUS[0]}
+          kill $watch 2>/dev/null
           echo "exit=$code" >> "$GITHUB_OUTPUT"
           exit 0
+
+      - name: The runner during the run
+        if: always()
+        working-directory: turborel
+        run: |
+          cat runner-watch.log 2>/dev/null | tail -n 200
+          echo "== kernel messages of memory"
+          sudo dmesg 2>/dev/null | grep -i -E "out of memory|oom|killed process" | tail -n 20 || true
+          free -m
+          df -m /
 
       - name: The store
         if: always()
@@ -313,6 +334,7 @@ jobs:
           mkdir -p store
           find store -type l -delete
           cp jepsen-run.log store/ 2>/dev/null || true
+          cp runner-watch.log store/ 2>/dev/null || true
           cp ../dist/versions.txt store/
           # Jepsen names a test's directory by its start time, colons and
           # all, which an artifact's paths may not hold: the store goes up

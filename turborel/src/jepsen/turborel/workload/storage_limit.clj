@@ -8,8 +8,9 @@
   has taken them. At the end the limit is raised fourfold on every node, by
   SET DATABASE on each, and an insert and a read must succeed.
 
-  Now and then a client records the bytes each node's directory holds
-  (:du), to show the cap holding on disk.
+  Now and then a client records the bytes each node's directory holds, in
+  all and by file (:du), to show the cap holding on disk; the checker
+  reports the most each node held, and of what.
 
   Checked: no acknowledged insert is lost but by a delete that may have
   run; inserts fail only for the limit (class 53), a lost connection, a
@@ -51,6 +52,22 @@
                             (finally (tc/close! c))))
                      (catch Exception e (tc/error-of :raise e)))])))
 
+(defn du
+  "The bytes this node's directory holds, in all and by each entry of the
+  database's directory and of its log, as the cap counts them: a map of
+  :total and :entries, a path to its bytes."
+  []
+  (try
+    (let [lines (c/su (c/exec :sh :-c
+                              (str "du -sb " db/base-dir "; cd " db/data-dir
+                                   " && du -sb -- * .[!.]* log/* 2>/dev/null")))
+          rows  (keep (fn [l] (let [[b p] (str/split (str/trim l) #"\s+" 2)]
+                                (when (and b p) [p (parse-long b)])))
+                      (str/split-lines lines))]
+      {:total   (second (first rows))
+       :entries (into (sorted-map) (rest rows))})
+    (catch Exception e {:error (.getMessage e)})))
+
 (defrecord Client [conn g]
   client/Client
   (open! [this test node] (assoc this :conn (tc/conn-state node)))
@@ -77,11 +94,7 @@
                     (tc/with-txn [c conn test (assoc op :value to) true]
                       (tc/execute! c (str "DELETE FROM " table " WHERE ID < ?") (int to))
                       to))
-          :du     (assoc op :type :ok
-                         :value (c/on-nodes test
-                                            (fn [_ _]
-                                              (try (first (str/split (c/su (c/exec :du :-sb db/base-dir)) #"\s"))
-                                                   (catch Exception _ nil)))))
+          :du     (assoc op :type :ok, :value (c/on-nodes test (fn [_ _] (du))))
           :raise  (let [r (raise! test (* 4 (:storage-limit test)))]
                     (assoc op :type (if (every? #{:ok} (vals r)) :ok :info), :value r)))))
 
@@ -129,7 +142,16 @@
          :raised-inserts    (count raised)
          :unclean-failures  (frequencies (map (comp :sqlstate :error) unclean))
          :unclean           (vec (take 8 unclean))
-         :lost              (vec (take 16 lost))}))))
+         :lost              (vec (take 16 lost))
+         :most-on-disk      (->> (filter #(and (= :du (:f %)) (= :ok (:type %))) done)
+                                 (mapcat (fn [op] (map (fn [[n v]] [n (assoc v :index (:index op))])
+                                                       (:value op))))
+                                 (filter (comp :total second))
+                                 (group-by first)
+                                 (map (fn [[n vs]] [n (apply max-key (comp :total second) vs)]))
+                                 (map (fn [[n [_ v]]] [n v]))
+                                 (into (sorted-map)))
+         :cap               (:storage-limit test)}))))
 
 (defn workload
   [opts]

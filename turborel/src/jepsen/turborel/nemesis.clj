@@ -15,6 +15,7 @@
                     [control :as c]
                     [db :as jdb]
                     [generator :as gen]
+                    [history :as h]
                     [nemesis :as n]
                     [net :as net]
                     [random :as rand]
@@ -412,25 +413,32 @@
       (warn "Could not ask the primary for the group's members:" (.getMessage e))
       nil)))
 
+(defn removed-answer
+  "What a removed node answers a statement now: [:refused error] for the
+  refusal of a removed member (SQLSTATE 25000, SQLCODE -917), [:serving
+  answer] for a result or any other failure, or [:unreachable error]."
+  [test node]
+  (try
+    (let [conn (tc/open! (assoc test :connect-timeout 3 :socket-timeout 5000)
+                         (tc/node-url test node))]
+      (try (.setAutoCommit conn true)
+           (tc/query conn "VALUES 1")
+           [:serving :answered]
+           (catch java.sql.SQLException e
+             [(if (= "25000" (.getSQLState e)) :refused :serving) (tc/error-of :removed e)])
+           (finally (tc/close! conn))))
+    (catch Exception e [:unreachable (tc/error-of :removed e)])))
+
 (defn removed-refuses?
   "Does a removed node refuse statements within 30 s, as a removed member
-  serves nothing (see doc/operator/09-replication.md)? Returns :refused, :serving
-  or :unreachable."
+  serves nothing (see doc/operator/09-replication.md)? Returns :refused,
+  :serving or :unreachable, and the last answer."
   [test node]
   (loop [i 0]
-    (let [r (try
-              (let [conn (tc/open! (assoc test :connect-timeout 3 :socket-timeout 5000)
-                                    (tc/node-url test node))]
-                (try (.setAutoCommit conn true)
-                     (tc/query conn "VALUES 1")
-                     :serving
-                     (catch java.sql.SQLException e
-                       (if (= "25000" (.getSQLState e)) :refused :serving))
-                     (finally (tc/close! conn))))
-              (catch Exception _ :unreachable))]
+    (let [[r answer] (removed-answer test node)]
       (if (and (not= :refused r) (< i 30))
         (do (Thread/sleep 1000) (recur (inc i)))
-        r))))
+        [r answer]))))
 
 (defn wipe-node!
   "Stops a node and removes its directory, of no use to the group once it is
@@ -459,10 +467,11 @@
                                  (-> s
                                      (assoc :members members')
                                      (assoc-in [:removed node] (get members node)))))
-            (let [served (removed-refuses? test node)]
+            (let [[served answer] (removed-refuses? test node)]
               (wipe-node! test db node)
               (assoc op :value {:removed node, :number (get members node)
-                                :members text, :afterwards served})))
+                                :members text, :afterwards served
+                                :answer answer})))
           (catch Exception e
             (let [now (refresh-members! test db)]
               (assoc op :value {:removed node, :error (.getMessage e)
@@ -569,9 +578,48 @@
                          :stop  #{}
                          :color "#A0E9B4"}}}))
 
+(defn- grudge-of
+  "The grudge a start-partition op's completion records: a map of each node
+  to the nodes it drops."
+  [v]
+  (let [g (if (and (vector? v) (map? (second v))) (second v) v)]
+    (when (map? g) g)))
+
+(defn cut-off
+  "Why node was cut off from a majority of nodes for the whole of op, the
+  history's nemesis ops before it telling the partitions and pauses then in
+  force, or nil. The nemesis runs one op at a time, so what was in force
+  as op began held until it completed: a removal and the probe of what the
+  removed member serves are one op."
+  [history op node nodes]
+  (let [begun (:index (or (h/invocation history op) op))
+        [grudge paused]
+        (reduce (fn [[g p] o]
+                  (if (or (not= :nemesis (:process o)) (nil? (:value o)) (<= begun (:index o)))
+                    [g p]
+                    (case (:f o)
+                      :start-partition [(or (grudge-of (:value o)) g) p]
+                      :stop-partition  [nil p]
+                      :pause           [g (into p (when (map? (:value o))
+                                                    (keep (fn [[n r]] (when (= :paused r) n))
+                                                          (:value o))))]
+                      :resume          [g (apply disj p (when (map? (:value o)) (keys (:value o))))]
+                      [g p])))
+                [nil #{}]
+                history)
+        others  (remove #{node} nodes)
+        reached (remove (fn [m] (or (contains? (get grudge node) m)
+                                    (contains? (get grudge m) node)
+                                    (contains? paused m)))
+                        others)]
+    (when (<= (* 2 (inc (count reached))) (count nodes))
+      {:reaches (vec (sort reached)), :grudge grudge, :paused paused})))
+
 (defn member-checker
   "Checks the membership ops: no member number was taken twice, and every
-  removed member refused statements afterwards."
+  removed member refused statements afterwards, but one the history shows
+  cut off from a majority of the group, by a partition or pauses, from its
+  removal until it was found serving, which cannot hear of its removal."
   []
   (reify checker/Checker
     (check [_ test history _]
@@ -583,23 +631,22 @@
                             history)
             done    (filter #(contains? (:value %) :afterwards) ops)
             reused  (filter #(true? (:reused (:value %))) ops)
-            serving (filter #(= :serving (:afterwards (:value %))) done)]
-        ; A removed member cut off from the group cannot hear of its
-        ; removal, so under faults that cut members off one serving is
-        ; told, not failed.
-        {:valid?          (and (empty? reused)
-                               (or (empty? serving)
-                                   (boolean (some #{:partition :partition-primary :partition-ring
-                                                    :partition-one-way :flap :packet :pause
-                                                    :pause-primary :depose}
-                                                  (:faults test)))))
+            serving (filter #(= :serving (:afterwards (:value %))) done)
+            judged  (map (fn [op]
+                           (assoc op :cut-off (cut-off history op (:removed (:value op))
+                                                       (:nodes test))))
+                         serving)
+            cut     (filter :cut-off judged)
+            served  (remove :cut-off judged)]
+        {:valid?          (and (empty? reused) (empty? served))
          :removed         (count done)
          :added           (count (filter #(and (= :add-member (:f %))
                                                (:started (:value %)))
                                          ops))
          :reuse-attempts  (count (filter #(= :reuse-member-number (:f %)) ops))
          :numbers-reused  (vec reused)
-         :removed-serving (vec serving)}))))
+         :removed-serving (vec served)
+         :removed-serving-cut-off (vec cut)}))))
 
 ;; A planned switchover
 
