@@ -695,7 +695,12 @@
                   (fs [_] #{:switchover})
                   n/Nemesis
                   (setup! [this test] this)
-                  (invoke! [_ test op] (switchover! test db g op))
+                  (invoke! [_ test op]
+                    ; Asking the group whether it has the statement may
+                    ; find no node to ask, under other faults.
+                    (try (switchover! test db g op)
+                         (catch Exception e
+                           (assoc op :value {:error (tc/error-of :switchover e)}))))
                   (teardown! [_ test]))
      :perf      #{{:name  "switchover"
                    :fs    #{:switchover}

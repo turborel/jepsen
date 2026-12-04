@@ -978,7 +978,7 @@
   "nodes": 5,
   "concurrency": "2n",
   "extra": "",
-  "expected_fail": "the server's memory grows past MEMORY.BUDGET_BYTES after kills, and its files pass STORAGE.MAX_BYTES as it recovers"
+  "expected_fail": "a group killed whole while at its storage cap elects no primary again, even once the cap is raised"
  },
  {
   "id": "storage-limit-ser-failover",
@@ -988,8 +988,7 @@
   "time_limit": 240,
   "nodes": 5,
   "concurrency": "2n",
-  "extra": "",
-  "expected_fail": "the server's memory grows past MEMORY.BUDGET_BYTES after kills, and its files pass STORAGE.MAX_BYTES as it recovers"
+  "extra": ""
  },
  {
   "id": "storage-limit-ser-depose",
