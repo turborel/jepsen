@@ -885,16 +885,18 @@
 
 (defn member-joined?
   "Does the primary's REPLICAS show node's member linked and heard from
-  within the last two seconds?"
+  within the last two seconds, or is node the primary itself, whose own
+  row has no link?"
   [test db node]
   (try
     (tc/with-admin-conn test 5000
       (fn [c]
-        (let [[connected heard] (first (tc/query c (str "SELECT IS_CONNECTED, LAST_HEARD_MS FROM"
-                                                        " INFORMATION_SCHEMA.REPLICAS WHERE MEMBER = ?")
-                                                 (int (db/member-number db node))))]
-          (and (= "YES" (some-> connected str str/trim))
-               (some? heard) (< (long heard) 2000)))))
+        (let [[self connected heard] (first (tc/query c (str "SELECT IS_SELF, IS_CONNECTED, LAST_HEARD_MS FROM"
+                                                             " INFORMATION_SCHEMA.REPLICAS WHERE MEMBER = ?")
+                                                      (int (db/member-number db node))))]
+          (or (= "YES" (some-> self str str/trim))
+              (and (= "YES" (some-> connected str str/trim))
+                   (some? heard) (< (long heard) 2000))))))
     (catch Exception _ false)))
 
 (defn readdress!
