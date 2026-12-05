@@ -8,7 +8,9 @@
     update otherwise, which READ COMMITTED allows (the check is kept there,
     but expected to break);
   - each process sees every key's value never go down (monotonic reads, and
-    reads of its own writes, within a session);
+    reads of its own writes, within a session); kept at READ COMMITTED but
+    expected to break, as a lost update writes a key back under a value
+    already seen;
   - across processes, an operation that begins after another completed sees
     every key at least as high as that one did (real-time order, which a
     strict serializable database gives and a sequentially consistent one
@@ -147,8 +149,16 @@
                       (:isolation opts) [:repeatable-read :serializable]
                       (part-checker lost-updates)
                       "READ COMMITTED lets a transaction write back a value it read, over a commit made since its statement's snapshot")
-     :monotonic     (part-checker non-monotonic)
-     :real-time     (part-checker real-time-violations)}))
+     ; A lost update writes back a value under one already seen, so where
+     ; lost updates are allowed, reads that go back are too.
+     :monotonic     (isolation/at-least
+                      (:isolation opts) [:repeatable-read :serializable]
+                      (part-checker non-monotonic)
+                      "READ COMMITTED's lost updates write a key back under a value already seen")
+     :real-time     (isolation/at-least
+                      (:isolation opts) [:repeatable-read :serializable]
+                      (part-checker real-time-violations)
+                      "READ COMMITTED's lost updates write a key back under a value already seen")}))
 
 (defn workload
   [opts]

@@ -256,21 +256,24 @@
                          (map (comp :user :value))
                          set)
             lists   (filter #(and (= :list (:f %)) (= :ok (:type %))) ops)
-            ; A user a node listed, then did not list later.
+            ; A user a node listed in a list that completed before a later
+            ; list on the node began, which did not list it. Lists that
+            ; overlap in time are not ordered.
             forgot  (->> lists
                          (group-by (comp :node :value))
                          (mapcat (fn [[node ls]]
-                                   (loop [ls (sort-by :index ls), seen #{}, out []]
-                                     (if-let [l (first ls)]
-                                       (let [us   (:users (:value l))
-                                             gone (remove us seen)]
-                                         (recur (next ls) (into seen us)
-                                                (cond-> out
-                                                  (seq gone)
-                                                  (conj {:node node, :index (:index l)
-                                                         :role (:role (:value l))
-                                                         :forgotten (vec (sort gone))}))))
-                                       out))))
+                                   (let [ls (vec (sort-by :index ls))]
+                                     (keep (fn [l]
+                                             (let [begun (:index (or (h/invocation history l) l))
+                                                   seen  (into #{} (comp (filter #(< (:index %) begun))
+                                                                         (mapcat (comp :users :value)))
+                                                               ls)
+                                                   gone  (remove (:users (:value l)) seen)]
+                                               (when (seq gone)
+                                                 {:node node, :index (:index l)
+                                                  :role (:role (:value l))
+                                                  :forgotten (vec (sort gone))})))
+                                           ls))))
                          vec)
             awaits  (->> ops
                          (filter #(and (= :await-all (:f %)) (not= :invoke (:type %))))
