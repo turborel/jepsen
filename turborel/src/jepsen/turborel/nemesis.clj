@@ -289,9 +289,8 @@
 
 (defn torn-write-package
   "Once, half a minute or more into the run, a write of the log of the
-  test's torn-write node is torn: lazyfs mounted again with split_write on
-  one of its next 5 to 40 log writes, few enough that the node makes them
-  before the run ends."
+  test's torn-write node is torn: every member started, then lazyfs mounted
+  again with split_write on one of the node's next 5 to 40 log writes."
   [{:keys [faults db interval]}]
   (let [needed? (:torn-write faults)]
     {:generator (when needed?
@@ -307,6 +306,12 @@
                   (invoke! [_ test op]
                     (let [node       (:torn-write-node test)
                           occurrence (+ 5 (rand/long 36))
+                          ; Every member running first: the nemesis waits
+                          ; here for the tear, and a member another fault
+                          ; killed is started again by nothing else
+                          ; meanwhile, so a group left without a majority
+                          ; would commit nothing to write the log with.
+                          _          (c/on-nodes test (fn [t n] (db/start-node! t db n false)))
                           fired      (get (c/on-nodes test [node]
                                                       (fn [t n] (db/tear-write! t db n occurrence)))
                                           node)]
