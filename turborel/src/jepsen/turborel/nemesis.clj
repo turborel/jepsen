@@ -910,13 +910,16 @@
   again, and waits up to two minutes for it to say it is a backup or
   primary and for the primary to hear it."
   [test db op]
-  (let [node (rand/nth (vec (keys (:members @(:state db)))))]
+  (let [node    (rand/nth (vec (keys (:members @(:state db)))))
+        primary (db/primary test db)
+        seen    (atom nil)]
     (c/on-nodes test [node] (fn [_ _] (db/kill-node! db)))
     (let [[old new] (move! node)
           started  (c/on-nodes test [node] (fn [t n] (db/start-node! t db n false)))
           t0       (System/currentTimeMillis)
           joined   (loop []
                      (let [r (db/node-role test node)]
+                       (reset! seen r)
                        (cond (and (#{"BACKUP" "PRIMARY"} (:role r))
                                   (member-joined? test db node))
                              (- (System/currentTimeMillis) t0)
@@ -926,6 +929,7 @@
 
                              :else nil)))]
       (assoc op :value {:node node, :old old, :new new, :started started
+                        :primary-before primary, :last-role @seen
                         :rejoined-ms joined}))))
 
 (defn readdress-package
@@ -946,10 +950,31 @@
                  :stop  #{}
                  :color "#E9E0A0"}}})
 
+(defn from-primary
+  "Why node was cut off from primary by the partition in force when op
+  began, which held until it completed, or nil."
+  [history op node primary]
+  (when (and primary (not= node primary))
+    (let [begun  (:index (or (h/invocation history op) op))
+          grudge (reduce (fn [g o]
+                           (if (or (not= :nemesis (:process o)) (nil? (:value o))
+                                   (<= begun (:index o)))
+                             g
+                             (case (:f o)
+                               :start-partition (or (grudge-of (:value o)) g)
+                               :stop-partition  nil
+                               g)))
+                         nil history)]
+      (when (or (contains? (get grudge node) primary)
+                (contains? (get grudge primary) node))
+        {:partitioned-from primary, :grudge grudge}))))
+
 (defn readdress-checker
   "Every member moved to a new address rejoined the group within two
-  minutes, but one the history shows cut off from a majority, by a
-  partition or pauses, for the whole of its move, which cannot."
+  minutes, but one the history shows cut off for the whole of its move,
+  by a partition or pauses, from a majority, or by a partition from the
+  primary it had before the move, whose log it cannot fetch while the
+  rest still follow that primary."
   []
   (reify checker/Checker
     (check [_ test history _]
@@ -958,7 +983,10 @@
                           history)
             moved (filter #(not= (:old (:value %)) (:new (:value %))) ops)
             lost  (->> (remove #(:rejoined-ms (:value %)) ops)
-                       (map #(assoc % :cut-off (cut-off history % (:node (:value %)) (:nodes test)))))]
+                       (map #(assoc % :cut-off
+                                    (or (cut-off history % (:node (:value %)) (:nodes test))
+                                        (from-primary history % (:node (:value %))
+                                                      (:primary-before (:value %)))))))]
         {:valid?          (empty? (remove :cut-off lost))
          :moves           (count ops)
          :new-addresses   (count moved)

@@ -115,3 +115,17 @@
                           (concat [{:f :pause, :value :majority}
                                    {:f :pause, :value {"n1" :paused, "n2" :paused, "n3" :paused}}]
                                   removal)))))))
+
+(deftest readdress-from-primary-test
+  (let [move [{:f :readdress, :value nil}
+              {:f :readdress, :value {:node "n3", :old "a", :new "b", :primary-before "n2"
+                                      :rejoined-ms nil}}]
+        r    (fn [ops] (checker/check (nemesis/readdress-checker) {:nodes ["n1" "n2" "n3" "n4" "n5"]}
+                                      (nemesis-history ops) {}))]
+    (testing "a moved member that never rejoined fails"
+      (is (false? (:valid? (r move)))))
+    (testing "unless a partition held it from the primary"
+      (is (true? (:valid? (r (concat [{:f :start-partition, :value :one}
+                                      {:f :start-partition
+                                       :value [:isolated {"n3" #{"n2" "n4"}, "n2" #{"n3"}, "n4" #{"n3"}}]}]
+                                     move))))))))

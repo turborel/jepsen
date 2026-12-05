@@ -115,7 +115,8 @@ and `seed` adds a member again made from a backup of the primary
 (`REPLICATION.SEED_BACKUP`); either is skipped where the server lacks the
 statement or setting. `readdress` stops a member, moves its container to a
 new address on the Docker network, starts it again, and checks it rejoins
-within two minutes unless the history shows it cut off from a majority;
+within two minutes unless the history shows it cut off from a majority
+or partitioned from the primary;
 it runs `docker` and `sudo` on the control node, as in Actions. `restart`
 restarts the whole group. `standard` is `partition,kill,pause`, and `all`
 is every fault but `seed`.
