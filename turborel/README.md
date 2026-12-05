@@ -93,7 +93,7 @@ the primary alone; `partition-primary`, `partition-ring` and
 `depose` isolates the primary until another member is primary, then heals
 at once, so it opens its database again in place while its sessions'
 statements are in flight.
-`kill` and `kill-primary` SIGKILL turboreld, and `pause` and `pause-primary`
+`kill`, `kill-primary` and `kill-all` SIGKILL turboreld, and `pause` and `pause-primary`
 SIGSTOP it. `lazyfs` mounts the data on lazyfs and loses un-fsynced writes
 on each kill, and `torn-write` tears one log write mid-run. `clock` bumps
 and strobes clocks, and gives each node its own clock by libfaketime, since

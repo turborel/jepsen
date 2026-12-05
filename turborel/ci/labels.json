@@ -40,6 +40,7 @@
   "flap": "flapping partitions",
   "kill": "kills",
   "kill-primary": "primary killed",
+  "kill-all": "whole group killed",
   "lazyfs": "kills + lost un-fsynced writes",
   "pause": "pauses",
   "pause-primary": "primary paused",

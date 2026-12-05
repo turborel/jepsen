@@ -36,6 +36,7 @@
     :flap               ; partitions started and healed every second or two
     :kill               ; SIGKILL of one node, the primary, a majority or all, then a restart
     :kill-primary       ; SIGKILL of the primary
+    :kill-all           ; SIGKILL of every node at once
     :lazyfs             ; kill, losing every write the node did not fsync
     :torn-write         ; on lazyfs, one node's log write torn: a part persisted, then lazyfs crashes
     :pause              ; SIGSTOP of one node, the primary or a majority, then SIGCONT
@@ -968,6 +969,7 @@
         kill     (cond-> []
                    (:kill faults)         (into [:one :primaries :majority :all])
                    (:kill-primary faults) (conj :primaries)
+                   (:kill-all faults)     (conj :all)
                    (:lazyfs faults)       (into [:one :majority :all]))
         pause    (cond-> []
                    (:pause faults)         (into [:one :primaries :majority])

@@ -143,7 +143,7 @@
     (check [_ test history _]
       (let [tears  (filter #(and (= :tear-write (:f %)) (map? (:value %))) history)
             fired  (filter (comp :fired :value) tears)
-            alone? (every? #{:torn-write :kill :kill-primary :lazyfs} (:faults test))]
+            alone? (every? #{:torn-write :kill :kill-primary :kill-all :lazyfs} (:faults test))]
         {:valid? (cond (seq fired) true
                        alone?      :unknown
                        :else       true)
