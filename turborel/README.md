@@ -37,7 +37,8 @@ To lose un-fsynced writes on every crash, at Turborel's default durability:
 lein run test --binary bin/turboreld --workload bank --nemesis lazyfs --time-limit 600
 ```
 
-`lein run test --help` lists every option. A run prints its seed, and
+`lein run test --help` lists every option; `--pool-bytes` and
+`--budget-bytes` set each node's buffer pool and memory budget. A run prints its seed, and
 `--seed` replays it.
 
 ## Workloads
