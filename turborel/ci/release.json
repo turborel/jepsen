@@ -1,0 +1,62 @@
+[
+ {
+  "id": "append-ser-kill-all",
+  "workload": "append",
+  "isolation": "serializable",
+  "nemesis": "kill-all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "append-rc-kill-all",
+  "workload": "append",
+  "isolation": "read-committed",
+  "nemesis": "kill-all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "bank-ser-kill-all",
+  "workload": "bank",
+  "isolation": "serializable",
+  "nemesis": "kill-all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "set-ser-kill-all",
+  "workload": "set",
+  "isolation": "serializable",
+  "nemesis": "kill-all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "users-ser-kill-all",
+  "workload": "users",
+  "isolation": "serializable",
+  "nemesis": "kill-all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ },
+ {
+  "id": "storage-limit-ser-kill-all",
+  "workload": "storage-limit",
+  "isolation": "serializable",
+  "nemesis": "kill-all",
+  "time_limit": 240,
+  "nodes": 5,
+  "concurrency": "2n",
+  "extra": ""
+ }
+]

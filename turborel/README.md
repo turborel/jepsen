@@ -133,8 +133,10 @@ night, and any test by hand:
 gh workflow run turborel.yml -f workload=append -f nemesis=partition,kill -f isolation=all -f time_limit=300
 ```
 
-`workload=all` runs every workload, and `workload=nightly` the nightly
-matrix. Each node's container is held to 2 GiB of memory, and each
+`workload=all` runs every workload, `workload=nightly` the nightly
+matrix, and `workload=release` the nightly matrix and the
+[release's own tests](ci/release.json), whole-group kills among them, with
+no test expected to fail. Each node's container is held to 2 GiB of memory, and each
 job logs the runner's memory and disk, each turboreld's resident memory
 and each node's out-of-memory kills every 30 s. The `turborel-repro` workflow runs `jepsen.turborel.repro.identity`,
 which checks identity values returned by FINAL TABLE outside Jepsen, by

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       workload:
-        description: "Workload; all for every workload under the nemesis below; nightly for the nightly matrix, whatever the inputs below"
+        description: "Workload; all for every workload under the nemesis below; nightly for the nightly matrix; release for the nightly matrix and ci/release.json with no test expected to fail, whatever the inputs below"
         type: string
         default: append
       nemesis:
@@ -99,6 +99,11 @@ jobs:
             *)
               if [ "$WORKLOAD" = nightly ]; then
                 matrix=$(jq -c . turborel/ci/nightly.json)
+              elif [ "$WORKLOAD" = release ]; then
+                # The release run: every nightly test and the release's own,
+                # none expected to fail.
+                matrix=$(jq -c -s 'add | map(del(.expected_fail))' \
+                           turborel/ci/nightly.json turborel/ci/release.json)
               else
                 if [ "$WORKLOAD" = all ]; then
                   workloads=$(jq -c . turborel/ci/workloads.json)
