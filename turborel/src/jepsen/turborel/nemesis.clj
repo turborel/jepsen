@@ -912,7 +912,8 @@
   [test db op]
   (let [node    (rand/nth (vec (keys (:members @(:state db)))))
         primary (db/primary test db)
-        seen    (atom nil)]
+        seen    (atom nil)
+        heard   (atom nil)]
     (c/on-nodes test [node] (fn [_ _] (db/kill-node! db)))
     (let [[old new] (move! node)
           started  (c/on-nodes test [node] (fn [t n] (db/start-node! t db n false)))
@@ -921,7 +922,7 @@
                      (let [r (db/node-role test node)]
                        (reset! seen r)
                        (cond (and (#{"BACKUP" "PRIMARY"} (:role r))
-                                  (member-joined? test db node))
+                                  (reset! heard (member-joined? test db node)))
                              (- (System/currentTimeMillis) t0)
 
                              (< (- (System/currentTimeMillis) t0) 120000)
@@ -930,6 +931,7 @@
                              :else nil)))]
       (assoc op :value {:node node, :old old, :new new, :started started
                         :primary-before primary, :last-role @seen
+                        :last-heard-by-primary @heard
                         :rejoined-ms joined}))))
 
 (defn readdress-package
