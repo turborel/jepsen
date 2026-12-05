@@ -978,7 +978,7 @@
   "nodes": 5,
   "concurrency": "2n",
   "extra": "",
-  "expected_fail": "a group killed whole while at its storage cap elects no primary again, even once the cap is raised"
+  "expected_fail": "a group killed whole under this workload's large writes elects no primary again, cap reached or not"
  },
  {
   "id": "storage-limit-ser-failover",

@@ -183,10 +183,14 @@
             lost     (into {} (for [d names
                                     :when (not (and (= d victim) broken))
                                     :let [final (last (reads d))
-                                          acked (map :value (filter #(and (= :insert (:f %))
-                                                                          (= :ok (:type %)))
-                                                                    (of d)))
-                                          gone  (when final (remove (:ids final) acked))]
+                                          begun (when final (:index (h/invocation history final)))
+                                          ; Of the inserts acknowledged before the final read began.
+                                          gone  (when final
+                                                  (->> (filter #(and (= :insert (:f %)) (= :ok (:type %))
+                                                                     (< (:index %) begun))
+                                                               (of d))
+                                                       (map :value)
+                                                       (remove (:ids final))))]
                                     :when (seq gone)]
                                 [d (vec (take 8 gone))]))
             kept-ops (of kept)

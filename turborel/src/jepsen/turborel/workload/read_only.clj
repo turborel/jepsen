@@ -112,8 +112,13 @@
             written (filter inside? inserts)
             reads   (filter #(and (= :read (:f %)) (= :ok (:type %))) ops)
             final   (last reads)
+            ; Of the inserts acknowledged before the final read began.
             lost    (when final
-                      (remove (:value final) (map :value inserts)))
+                      (let [begun (:index (h/invocation history final))]
+                        (->> inserts
+                             (filter #(< (:index %) begun))
+                             (map :value)
+                             (remove (:value final)))))
             in-reads (filter inside? reads)]
         {:valid?                (boolean (and (some? final) (empty? written) (empty? lost)))
          :read-only-windows     (count ws)

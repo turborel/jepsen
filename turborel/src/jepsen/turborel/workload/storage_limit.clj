@@ -148,7 +148,8 @@
       (let [ops      (h/client-ops history)
             done     (remove #(= :invoke (:type %)) ops)
             inserts  (filter #(= :insert (:f %)) done)
-            acked    (mapcat :value (filter #(= :ok (:type %)) inserts))
+            acked-ops (filter #(= :ok (:type %)) inserts)
+            acked    (mapcat :value acked-ops)
             freed    (reduce max 0 (map :value (filter #(and (= :free (:f %))
                                                              (#{:ok :info} (:type %)))
                                                        done)))
@@ -162,7 +163,14 @@
             raised   (when raise (filter #(and (= :ok (:type %)) (< (:index raise) (:index %)))
                                          inserts))
             final    (last reads)
-            lost     (when final (remove #(or (< % freed) ((:value final) %)) acked))
+            ; Of the inserts acknowledged before the final read began: one
+            ; acknowledged after it may not be in it.
+            lost     (when final
+                       (let [begun (:index (h/invocation history final))]
+                         (->> acked-ops
+                              (filter #(< (:index %) begun))
+                              (mapcat :value)
+                              (remove #(or (< % freed) ((:value final) %))))))
             ; Before the raise was asked for, every node that answered
             ; runs with the cap its configuration gives.
             raise-at (or (some-> (first (filter #(= :raise (:f %)) ops)) :index) Long/MAX_VALUE)
