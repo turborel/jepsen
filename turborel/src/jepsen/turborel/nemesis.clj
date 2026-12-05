@@ -911,7 +911,7 @@
   primary and for the primary to hear it."
   [test db op]
   (let [node    (rand/nth (vec (keys (:members @(:state db)))))
-        primary (db/primary test db)
+        primary (db/view-primary test db)
         seen    (atom nil)
         heard   (atom nil)]
     (c/on-nodes test [node] (fn [_ _] (db/kill-node! db)))

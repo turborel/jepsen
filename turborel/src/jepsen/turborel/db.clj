@@ -361,6 +361,17 @@
        (sort-by (fn [[_ r]] [(- (or (:epoch r) 0)) (- (or (:view r) 0))]))
        ffirst))
 
+(defn view-primary
+  "The node that is the primary of the latest view any node knows, by epoch
+  and then view, whether it serves yet or not: a node says PRIMARY of a view
+  it serves, and UNKNOWN of one whose primary it is but whose majority has
+  not lately confirmed it. Or nil."
+  [test db]
+  (->> (roles test db)
+       (filter (fn [[_ r]] (#{"PRIMARY" "UNKNOWN"} (:role r))))
+       (sort-by (fn [[_ r]] [(- (or (:epoch r) 0)) (- (or (:view r) 0))]))
+       ffirst))
+
 (defn clocks
   "With --faketime, a clock for each node, offset by up to --faketime-offset
   seconds either way and running at a rate within the factor :faketime gives.
