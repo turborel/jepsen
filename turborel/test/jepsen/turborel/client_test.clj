@@ -32,7 +32,7 @@
   (is (not (tc/must-reconnect? :body (SQLException. "conflict" "TB911"))))
   (is (tc/must-reconnect? :body (RuntimeException. "no state")))
   (is (tc/must-reconnect? :body (SQLException. "user dropped" "28000")))
-  (is (tc/must-reconnect? :body (SQLException. "opened again" "TB910"))))
+  (is (tc/must-reconnect? :body (SQLException. "the session's database was opened again" "08006"))))
 
 (deftest url-test
   (let [test {:nodes ["n1" "n2"], :ca-file "/tmp/ca.pem"}]
