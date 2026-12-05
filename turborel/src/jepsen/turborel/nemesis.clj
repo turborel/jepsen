@@ -416,8 +416,9 @@
 
 (defn removed-answer
   "What a removed node answers a statement now: [:refused error] for the
-  refusal of a removed member (SQLSTATE 25000, SQLCODE -917), [:serving
-  answer] for a result or any other failure, or [:unreachable error]."
+  refusal of a removed member (SQLSTATE TBR04, or a backup's 25000, SQLCODE
+  -917, RULES.md D3331), [:serving answer] for a result or any other
+  failure, or [:unreachable error]."
   [test node]
   (try
     (let [conn (tc/open! (assoc test :connect-timeout 3 :socket-timeout 5000)
@@ -426,11 +427,11 @@
            (tc/query conn "VALUES 1")
            [:serving :answered]
            (catch java.sql.SQLException e
-             [(if (= "25000" (.getSQLState e)) :refused :serving) (tc/error-of :removed e)])
+             [(if (#{"TBR04" "25000"} (.getSQLState e)) :refused :serving) (tc/error-of :removed e)])
            (finally (tc/close! conn))))
     ; A removed member may refuse the login itself, as it refuses statements.
     (catch Exception e
-      [(if (= "25000" (tc/sql-state e)) :refused :unreachable) (tc/error-of :removed e)])))
+      [(if (#{"TBR04" "25000"} (tc/sql-state e)) :refused :unreachable) (tc/error-of :removed e)])))
 
 (defn removed-refuses?
   "Does a removed node refuse statements within 30 s, as a removed member

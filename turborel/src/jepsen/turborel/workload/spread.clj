@@ -5,11 +5,15 @@
   transfers between rows keep. A read sets the setting that spreads a
   query's parts (--spread-setting, to --spread-members members), with small
   morsels on two threads and the links counted as costing nothing, so the
-  planner spreads the part. In one SERIALIZABLE transaction, so one
-  snapshot, it reads each group's count and sum spread, then the same with
-  the setting at 0, run on one node. The two must give the same rows, and
-  the sums must add up to the constant, whichever members ran which parts
-  and whatever faults took members away meanwhile. EXPLAIN ANALYZE of the
+  planner spreads the part. Its query keeps a quarter of the rows it reads,
+  the rows of the lower IDs, as a part that keeps every row gains nothing
+  from spreading and is never spread. In one SERIALIZABLE transaction, so
+  one snapshot, it reads each group's count and sum of those rows spread,
+  then the same with the setting at 0, run on one node, and the whole
+  table's count and sum. The two selective reads must give the same rows,
+  of the quarter's count, and the whole table must sum to the constant,
+  whichever members ran which parts and whatever faults took members away
+  meanwhile; and some read must have had morsels read on other members. EXPLAIN ANALYZE of the
   spread query is kept: the morsels the members gave, and those placed on a
   member and read on the query's own instead, as a lost member's are.
 
@@ -28,9 +32,16 @@
 (def group-count 50)
 (def initial 100)
 
+(def kept-rows
+  "The rows the spread query keeps, those of the lower IDs."
+  (quot row-count 4))
+
 (def query
-  (str "SELECT GRP, COUNT(*), SUM(V) FROM " table " WHERE V < 1000000000"
+  (str "SELECT GRP, COUNT(*), SUM(V) FROM " table " WHERE ID < " kept-rows
        " GROUP BY GRP ORDER BY GRP"))
+
+(def whole
+  (str "SELECT COUNT(*), SUM(V) FROM " table))
 
 (def spread-settings
   "The session's settings that make a small table's part worth spreading."
@@ -86,8 +97,10 @@
                     plan   (str/join "\n" (map (comp str first)
                                                (tc/direct-query c (str "EXPLAIN ANALYZE " query))))]
                 (tc/execute! c (str "SET " setting " = 0"))
-                (let [alone (grouped (tc/query c query))]
+                (let [alone (grouped (tc/query c query))
+                      [n s] (first (tc/query c whole))]
                   {:spread spread, :alone alone
+                   :whole [(long n) (long s)]
                    :plan-spread? (boolean (re-find #"spread over up to" plan))
                    :on-members   (note plan "morsels on members")
                    :rerun-here   (note plan "rerun here")})))))))
@@ -102,8 +115,8 @@
       (let [reads  (filter #(and (= :read (:f %)) (= :ok (:type %))) (h/client-ops history))
             total  (* row-count initial)
             differ (filter #(not= (:spread (:value %)) (:alone (:value %))) reads)
-            off    (filter #(not= total (reduce + (map last (:spread (:value %))))) reads)
-            rows   (filter #(not= row-count (reduce + (map second (:spread (:value %))))) reads)
+            off    (filter #(not= [row-count total] (:whole (:value %))) reads)
+            rows   (filter #(not= kept-rows (reduce + (map second (:spread (:value %))))) reads)
             down   (->> history
                         (filter #(and (= :nemesis (:process %)) (= :info (:type %))
                                       (#{:kill :pause :start :resume} (:f %))))
@@ -124,6 +137,7 @@
         {:valid?          (boolean
                             (and (seq reads) (empty? differ) (empty? off) (empty? rows)
                                  ; Some read spread, or nothing here was tested.
+                                 (pos? (count (filter (comp :plan-spread? :value) reads)))
                                  (pos? (reduce + (keep (comp :on-members :value) reads)))))
          :reads           (count reads)
          :plans-spread    (count (filter (comp :plan-spread? :value) reads))

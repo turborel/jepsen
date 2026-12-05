@@ -195,44 +195,33 @@
 
   - :connect, :role, :body: COMMIT was never sent. The server rolls back a
     transaction whose session ends or whose statement fails, so nothing of it
-    commits, whatever the failure, a lost connection or a timeout included.
-    A session whose database was opened again under it (SQLSTATE 08006
-    saying so, RULES.md D1413, or TB910, which said so before) is taken as
-    :info: what became of its transaction is not documented (`failed`).
+    commits, whatever the failure, a lost connection, a timeout or a
+    session whose database was opened again under it included.
   - :commit, read-only: nothing to commit, so nothing changed either way.
   - :commit, a write transaction:
       class 40 (40000, a commit failed and rolled back, -913; 40001, a
-      serialization failure; 40002, a deferred constraint) and TB911 (a
-      conflict refused at commit) are definite;
+      serialization failure; 40002, a deferred constraint), TB911 (a
+      conflict refused at commit), 25006 (the database read only) and 53100
+      (past STORAGE.MAX_BYTES), each refusing the commit and rolling the
+      transaction back, are definite;
       08007 (a commit in doubt, -922), any other class 08 (the connection
       lost, a timeout), and anything that is not a rollback are
       indeterminate."
   [phase wrote? state]
   (case phase
     :connect :fail
-    (:role :body) (if (= "TB910" state) :info :fail)
+    (:role :body) :fail
     :commit (cond (not wrote?)                          :fail
                   (nil? state)                          :info
                   (str/starts-with? state "40")         :fail
-                  (= "TB911" state)                     :fail
+                  (#{"TB911" "25006" "53100"} state)    :fail
                   :else                                 :info)))
 
 (defn reopened?
-  "Was the failure the server's telling a session or a login that its
-  database was opened again (RULES.md D1413, D1427): SQLSTATE 08006 of a
-  session of an earlier service, 08004 of a login during or across a
-  reopen, or TB910, which said so before?"
+  "Was a login refused as its database is being opened again, SQLSTATE
+  08T02 (RULES.md D2918)?"
   [^Throwable t]
-  (let [state (sql-state t)
-        ; turborel-jdbc may wrap the server's failure, as
-        ; SQLTransientConnectionException of 08004, keeping it as the cause.
-        msgs  (->> (iterate #(.getCause ^Throwable %) t)
-                   (take-while some?)
-                   (take 8)
-                   (map #(str (.getMessage ^Throwable %))))]
-    (boolean (or (= "TB910" state)
-                 (and (#{"08004" "08006"} state)
-                      (some #(re-find #"opened again|D1413|D1427" %) msgs))))))
+  (= "08T02" (sql-state t)))
 
 (defn error-of
   "A compact description of a failure for the history."
@@ -248,9 +237,9 @@
 
 (defn must-reconnect?
   "After a failure, is the connection of no further use? A connection lost
-  (class 08, a timeout), a session refused (class 28, TB910), a node that is
-  not the primary, or any failure at commit, whose session state we cannot
-  trust."
+  or a session ended (class 08, a timeout), a session refused (class 28), a
+  node that is not the primary, or any failure at commit, whose session
+  state we cannot trust."
   [phase ^Throwable t]
   (let [state (sql-state t)]
     (boolean (or (= phase :connect)
@@ -258,11 +247,8 @@
                  (= phase :commit)
                  (nil? state)
                  (connection-state? state)
-                 ; A session whose user is gone, or whose database was
-                 ; opened again under it ("begin another"), takes nothing
-                 ; more.
+                 ; A session whose user is gone takes nothing more.
                  (str/starts-with? state "28")
-                 (= "TB910" state)
                  (timeout? t)))))
 
 ;; Roles
@@ -293,7 +279,7 @@
 (defn- open-retrying!
   "Opens a connection to url, connecting again, up to five times 200 ms
   apart, while a login is rejected because the database is being opened
-  again (SQLSTATE 08004, RULES.md D1427). No statement has been sent, so a
+  again (SQLSTATE 08T02, RULES.md D2918). No statement has been sent, so a
   failure after is still definite."
   ^Connection [test url]
   (loop [i 0]
@@ -344,13 +330,10 @@
   (throw (ex-info "aborted by the workload" {:type ::abort, :error error})))
 
 (defn- failed
-  "op completed for the failure t in phase. A session whose database was
-  opened again under it is in doubt, as TB910 was, wherever it is told."
+  "op completed for the failure t in phase."
   [holder op wrote? phase ^Throwable t]
   (let [state (sql-state t)
-        type  (if (and (#{:role :body} phase) (reopened? t))
-                :info
-                (classify phase wrote? state))]
+        type  (classify phase wrote? state)]
     (if (must-reconnect? phase t)
       (drop-conn! holder)
       (when-let [c @holder]
@@ -425,11 +408,13 @@
   elects a primary, makes its first user or a node comes back: none, a
   connection's (class 08), a credential refused before the first user is
   made (class 28), a node not taking changes (class 25), a rollback (class
-  40), a conflict, a cancel or a read-after timeout?"
+  40), a conflict, a cancel, a read-after timeout, or a member removed
+  from the group (TBR04, RULES.md D3331), which the group's primary
+  replaces?"
   [state]
   (or (nil? state)
       (some #(str/starts-with? state %) ["08" "28" "25" "40"])
-      (contains? #{"TB911" "TB920" "TBR01"} state)))
+      (contains? #{"TB911" "TB920" "TBR01" "TBR04"} state)))
 
 (defn with-admin-conn
   "Calls (f conn) on an autocommit connection to the primary, retrying for

@@ -139,7 +139,7 @@
   [s]
   (or (nil? s)
       (some #(str/starts-with? s %) ["53" "08" "40" "25"])
-      (contains? #{"TB910" "TB911" "TB920"} s)))
+      (contains? #{"TB911" "TB920"} s)))
 
 (defn checker
   []

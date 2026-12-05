@@ -157,9 +157,9 @@ of the server not yet mended: its test fails no job and is told as
 `expected-fail`, or `valid-expected-fail` once it passes.
 
 An operation is `:fail` only if it certainly had no effect, because it
-failed before its COMMIT was sent or its COMMIT was refused with class 40 or
-TB911. Timeouts, lost connections, commits in doubt, and sessions whose
-database was opened again under them are `:info`. The driver retries
+failed before its COMMIT was sent, its session's database opened again
+under it included, or its COMMIT was refused with class 40, TB911, 25006 or
+53100. Timeouts, lost connections and commits in doubt are `:info`. The driver retries
 nothing on its own, and the harness never sends a statement twice.
 
 Anomalies the suite finds are reported to Turborel with the run, the

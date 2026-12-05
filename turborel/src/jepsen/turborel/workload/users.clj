@@ -24,10 +24,8 @@
   Checked: at the end every node lists every user whose CREATE USER was
   acknowledged or that any node listed, and takes a login of each user
   sampled whose GRANT was too; no user is listed by one node alone; and a
-  primary never forgets a user it listed. A backup whose database is opened again recovers from its last
-  checkpoint alone and takes the rest from the group (see RULES.md D57), so
-  until it catches up it lists fewer users than it did, and refuses their
-  logins: those are counted, by node and role, not failed."
+  node, primary or backup, never forgets a user it listed. Refused logins
+  during the run are counted, by node and role.
   (:require [clojure.string :as str]
             [clojure.tools.logging :refer [info warn]]
             [jepsen [checker :as checker]
@@ -319,7 +317,7 @@
                                             (map? (:error %))))
                               (map (fn [op] [(:node (:value op)) (:sqlstate (:error op))]))
                               frequencies)]
-        {:valid?            (and (not-any? #(= "PRIMARY" (:role %)) forgot)
+        {:valid?            (and (empty? forgot)
                                  (empty? missing) (empty? alone)
                                  (empty? refused-final) (empty? nodes-unlisted))
          :acknowledged      (count acked)

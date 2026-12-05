@@ -8,14 +8,14 @@
     (doseq [phase [:connect :role :body]
             state [nil "08006" "08007" "40001" "TB911" "42000" "25000"]]
       (is (= :fail (tc/classify phase true state)) [phase state])))
-  (testing "a session whose database was opened again is in doubt"
-    (is (= :info (tc/classify :body true "TB910")))
-    (is (= :info (tc/classify :role false "TB910"))))
+  (testing "a session whose database was opened again commits nothing before COMMIT"
+    (is (= :fail (tc/classify :body true "08006")))
+    (is (= :fail (tc/classify :role false "08006"))))
   (testing "a read-only commit changes nothing either way"
     (doseq [state [nil "08006" "08007" "TB920"]]
       (is (= :fail (tc/classify :commit false state)))))
   (testing "a write's commit: definite rollbacks"
-    (doseq [state ["40000" "40001" "40002" "TB911"]]
+    (doseq [state ["40000" "40001" "40002" "TB911" "25006" "53100"]]
       (is (= :fail (tc/classify :commit true state)) state)))
   (testing "a write's commit: indeterminate"
     (doseq [state [nil "08006" "08007" "08000" "25000" "TB915" "TB920"]]
@@ -49,13 +49,11 @@
   (is (= {:value 1, :extra {:k 2}} (into {} (tc/result 1 {:k 2})))))
 
 (deftest reopened-test
-  (is (tc/reopened? (SQLException. "[DESIGN] RULES.md D57, D1413: the database is being opened again, so connect again once it is open" "08004")))
-  (is (tc/reopened? (SQLException. "the session's database was opened again" "08006")))
-  (is (tc/reopened? (SQLException. "x" "TB910")))
-  (is (not (tc/reopened? (SQLException. "the TLS handshake failed" "08006"))))
+  (is (tc/reopened? (SQLException. "the database is being opened again, so connect again once it is open" "08T02")))
+  (is (not (tc/reopened? (SQLException. "the session's database was opened again" "08006"))))
   (is (not (tc/reopened? (SQLException. "the server has as many connections as it takes" "08004")))))
 
 (deftest reopened-wrapped-test
   (is (tc/reopened? (java.sql.SQLTransientConnectionException.
-                       "cannot connect" "08004"
-                       (SQLException. "the database is being opened again" "08004")))))
+                       "cannot connect" "08T02"
+                       (SQLException. "the database is being opened again" "08T02")))))

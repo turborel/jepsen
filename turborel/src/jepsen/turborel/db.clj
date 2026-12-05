@@ -352,11 +352,13 @@
     (into {} (map (fn [[n f]] [n (deref f 6000 nil)]) fs))))
 
 (defn primary
-  "The node the group's primary is on, as the nodes say, or nil."
+  "The node the group's primary is on, as the nodes say, or nil: of
+  several, the latest by epoch and then view, as a view's number starts
+  again at 0 in each epoch."
   [test db]
   (->> (roles test db)
        (filter (fn [[_ r]] (= "PRIMARY" (:role r))))
-       (sort-by (fn [[_ r]] (- (or (:view r) 0))))
+       (sort-by (fn [[_ r]] [(- (or (:epoch r) 0)) (- (or (:view r) 0))]))
        ffirst))
 
 (defn clocks
