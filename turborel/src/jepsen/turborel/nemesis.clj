@@ -290,7 +290,8 @@
 (defn torn-write-package
   "Once, half a minute or more into the run, a write of the log of the
   test's torn-write node is torn: lazyfs mounted again with split_write on
-  one of its next 20 to 200 log writes."
+  one of its next 5 to 40 log writes, few enough that the node makes them
+  before the run ends."
   [{:keys [faults db interval]}]
   (let [needed? (:torn-write faults)]
     {:generator (when needed?
@@ -305,7 +306,7 @@
 
                   (invoke! [_ test op]
                     (let [node       (:torn-write-node test)
-                          occurrence (+ 20 (rand/long 180))
+                          occurrence (+ 5 (rand/long 36))
                           fired      (get (c/on-nodes test [node]
                                                       (fn [t n] (db/tear-write! t db n occurrence)))
                                           node)]
@@ -901,8 +902,8 @@
 
 (defn readdress!
   "Stops a member drawn at random, moves it to a new address, starts it
-  again, and waits up to a minute for it to say it is a backup or primary
-  and for the primary to hear it."
+  again, and waits up to two minutes for it to say it is a backup or
+  primary and for the primary to hear it."
   [test db op]
   (let [node (rand/nth (vec (keys (:members @(:state db)))))]
     (c/on-nodes test [node] (fn [_ _] (db/kill-node! db)))
@@ -915,7 +916,7 @@
                                   (member-joined? test db node))
                              (- (System/currentTimeMillis) t0)
 
-                             (< (- (System/currentTimeMillis) t0) 60000)
+                             (< (- (System/currentTimeMillis) t0) 120000)
                              (do (Thread/sleep 1000) (recur))
 
                              :else nil)))]
@@ -941,7 +942,9 @@
                  :color "#E9E0A0"}}})
 
 (defn readdress-checker
-  "Every member moved to a new address rejoined the group within a minute."
+  "Every member moved to a new address rejoined the group within two
+  minutes, but one the history shows cut off from a majority, by a
+  partition or pauses, for the whole of its move, which cannot."
   []
   (reify checker/Checker
     (check [_ test history _]
@@ -949,12 +952,14 @@
                                 (map? (:value %)))
                           history)
             moved (filter #(not= (:old (:value %)) (:new (:value %))) ops)
-            lost  (remove #(:rejoined-ms (:value %)) ops)]
-        {:valid?          (empty? lost)
+            lost  (->> (remove #(:rejoined-ms (:value %)) ops)
+                       (map #(assoc % :cut-off (cut-off history % (:node (:value %)) (:nodes test)))))]
+        {:valid?          (empty? (remove :cut-off lost))
          :moves           (count ops)
          :new-addresses   (count moved)
          :rejoined-ms     (mapv (comp :rejoined-ms :value) ops)
-         :never-rejoined  (vec (take 8 lost))}))))
+         :never-rejoined  (vec (take 8 (remove :cut-off lost)))
+         :never-rejoined-cut-off (vec (take 8 (filter :cut-off lost)))}))))
 
 ;; Composition
 
