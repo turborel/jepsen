@@ -25,7 +25,7 @@
   acknowledged or that any node listed, and takes a login of each user
   sampled whose GRANT was too; no user is listed by one node alone; and a
   node, primary or backup, never forgets a user it listed. Refused logins
-  during the run are counted, by node and role.
+  during the run are counted, by node and role."
   (:require [clojure.string :as str]
             [clojure.tools.logging :refer [info warn]]
             [jepsen [checker :as checker]
