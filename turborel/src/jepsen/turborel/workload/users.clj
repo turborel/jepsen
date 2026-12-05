@@ -264,7 +264,9 @@
                          (mapcat (fn [[node ls]]
                                    (let [ls (vec (sort-by :index ls))]
                                      (keep (fn [l]
-                                             (let [begun (:index (or (h/invocation history l) l))
+                                             (let [begun (:index (or (try (h/invocation history l)
+                                                                     (catch Exception _ nil))
+                                                                   l))
                                                    seen  (into #{} (comp (filter #(< (:index %) begun))
                                                                          (mapcat (comp :users :value)))
                                                                ls)
