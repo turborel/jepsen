@@ -392,6 +392,16 @@
    [nil "--seed-setting NAME" "The seed fault's REPLICATION setting, naming the backup target a new member is made from."
     :default "REPLICATION.SEED_BACKUP"]
 
+   [nil "--pool-bytes BYTES" "Each node's STORAGE.POOL_BYTES; 0 leaves the server's default. storage-limit sets 16 MiB unless this says otherwise."
+    :parse-fn parse-long]
+
+   [nil "--budget-bytes BYTES" "Each node's MEMORY.BUDGET_BYTES; 0 leaves the server's default. storage-limit sets 256 MiB unless this says otherwise."
+    :parse-fn parse-long]
+
+   [nil "--row-bytes N" "storage-limit: the characters of each row's filler, at most 2000."
+    :default 2000
+    :parse-fn parse-long]
+
    [nil "--routing HOW" "group: every client connects through every node's address, keeping the one that takes changes; pinned: each client connects to its own node alone."
     :default  :group
     :parse-fn keyword

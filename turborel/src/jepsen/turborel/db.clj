@@ -98,12 +98,18 @@
                 (str/join "," (map (fn [[d _]] (str d "=" side-dir "/" d)) ds))
                 "\"\n"))
          "\n"
-         (when-let [b (:storage-max-bytes test)]
-           ; A small pool, as the room a checkpoint keeps within the limit
-           ; is twice the pool, and a small budget, as five nodes and the
-           ; control node share one runner's memory.
-           (str "[STORAGE]\nMAX_BYTES = " b "\nPOOL_BYTES = 16_777_216\n\n"
-                "[MEMORY]\nBUDGET_BYTES = 268_435_456\n\n"))
+         ; STORAGE.MAX_BYTES, STORAGE.POOL_BYTES and MEMORY.BUDGET_BYTES,
+         ; where the test gives them; 0 leaves the server's default.
+         (let [cap    (:storage-max-bytes test)
+               pool   (:pool-bytes test)
+               budget (:budget-bytes test)]
+           (str (when (or cap (and pool (pos? pool)))
+                  (str "[STORAGE]\n"
+                       (when cap (str "MAX_BYTES = " cap "\n"))
+                       (when (and pool (pos? pool)) (str "POOL_BYTES = " pool "\n"))
+                       "\n"))
+                (when (and budget (pos? budget))
+                  (str "[MEMORY]\nBUDGET_BYTES = " budget "\n\n"))))
          "[LOCKS]\n"
          "WAIT = " (if (:lock-wait test true) "true" "false") "\n"
          "TIMEOUT_MS = 5_000\n"

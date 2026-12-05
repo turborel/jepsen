@@ -113,7 +113,7 @@
                     (tc/with-txn [c conn test (assoc op :value ids) true]
                       (doseq [id ids]
                         (tc/execute! c (str "INSERT INTO " table " (ID, FILLER) VALUES (?, ?)")
-                                     (int id) pad))
+                                     (int id) (subs pad 0 (min (count pad) (:row-bytes test 2000)))))
                       ids))
           :read   (tc/with-txn [c conn test op false]
                     (into (sorted-set) (map (comp long first))
@@ -209,7 +209,12 @@
 (defn workload
   [opts]
   (let [g (gate/gate {:settings [(:storage-limit-setting opts)]})]
+    ; A small pool, as the room a checkpoint keeps within the limit is
+    ; twice the pool, and a small budget, as five nodes and the control
+    ; node share one runner's memory, unless the options say otherwise.
     {:storage-max-bytes (:storage-limit opts)
+     :pool-bytes      (or (:pool-bytes opts) (* 16 1024 1024))
+     :budget-bytes    (or (:budget-bytes opts) (* 256 1024 1024))
      :client          (Client. nil g)
      :generator       (fn [_ _]
                         (let [x (rand/double)]
