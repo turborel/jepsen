@@ -129,3 +129,16 @@
                                       {:f :start-partition
                                        :value [:isolated {"n3" #{"n2" "n4"}, "n2" #{"n3"}, "n4" #{"n3"}}]}]
                                      move))))))))
+
+(deftest readdress-damaged-test
+  (let [move [{:f :readdress, :value nil}
+              {:f :readdress, :value {:node "n2", :old "a", :new "b", :primary-before "n1"
+                                      :rejoined-ms nil}}]
+        r    (fn [ops] (:valid? (checker/check (nemesis/readdress-checker) {:nodes ["n1" "n2" "n3"]}
+                                               (nemesis-history ops) {})))]
+    (testing "a member whose disk is full is excused"
+      (is (true? (r (concat [{:f :fill-disk, :value :one} {:f :fill-disk, :value {"n2" {:filled 1}}}] move)))))
+    (testing "not once the disk is freed"
+      (is (false? (r (concat [{:f :fill-disk, :value {"n2" {:filled 1}}} {:f :free-disk, :value {"n2" :freed}}] move)))))
+    (testing "a member whose files were corrupted is excused"
+      (is (true? (r (concat [{:f :bitflip, :value {"n2" {:file "x"}}}] move)))))))

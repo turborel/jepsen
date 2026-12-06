@@ -971,12 +971,31 @@
                 (contains? (get grudge primary) node))
         {:partitioned-from primary, :grudge grudge}))))
 
+(defn damaged
+  "Why node could not come back whatever its address, as the history's
+  nemesis ops before op tell, or nil: its data file system filled and not
+  freed since, or its files corrupted, which an open refuses."
+  [history op node]
+  (let [begun (:index (or (h/invocation history op) op))
+        ops   (filter #(and (= :nemesis (:process %)) (map? (:value %)) (< (:index %) begun))
+                      history)
+        full  (reduce (fn [full o]
+                        (case (:f o)
+                          (:fill-disk :fill-disk-majority) (if (contains? (:value o) node) true full)
+                          :free-disk                       false
+                          full))
+                      false ops)
+        hurt  (some #(and (#{:bitflip :truncate} (:f %)) (contains? (:value %) node)) ops)]
+    (cond full {:disk-full node}
+          hurt {:files-corrupted node})))
+
 (defn readdress-checker
   "Every member moved to a new address rejoined the group within two
   minutes, but one the history shows cut off for the whole of its move,
   by a partition or pauses, from a majority, or by a partition from the
   primary it had before the move, whose log it cannot fetch while the
-  rest still follow that primary."
+  rest still follow that primary; or one whose disk a fault filled, or
+  whose files a fault corrupted, which no address helps."
   []
   (reify checker/Checker
     (check [_ test history _]
@@ -988,7 +1007,8 @@
                        (map #(assoc % :cut-off
                                     (or (cut-off history % (:node (:value %)) (:nodes test))
                                         (from-primary history % (:node (:value %))
-                                                      (:primary-before (:value %)))))))]
+                                                      (:primary-before (:value %)))
+                                        (damaged history % (:node (:value %)))))))]
         {:valid?          (empty? (remove :cut-off lost))
          :moves           (count ops)
          :new-addresses   (count moved)
