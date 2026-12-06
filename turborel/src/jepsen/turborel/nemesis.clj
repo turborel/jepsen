@@ -925,7 +925,9 @@
 (defn readdress!
   "Starts every member, stops one drawn at random, moves it to a new
   address, starts it again, and waits up to two minutes for it to say it
-  is a backup or primary and for the primary to hear it. With no
+  is a backup or primary and for the primary to hear it. A member that
+  exits as it starts, as one whose files a fault damaged does, is counted
+  down, so it is no part of the writable quorum the move needs. With no
   writable quorum, as faults in force leave none, it heals the pauses,
   the partition and the full disks, and settles a membership in doubt,
   first. The two minutes count from a moment a writable quorum exists,
@@ -936,8 +938,14 @@
         ; moved member, and a member another fault killed is started
         ; again by nothing else meanwhile, so a group left without a
         ; majority would have no primary for the member to rejoin.
-        _       (c/on-nodes test (fn [t n] (db/start-node! t db n false)))
-        _       (swap! (:state db) assoc-in [:impaired :down] #{})
+        ms      (keys (:members @(:state db)))
+        _       (c/on-nodes test ms (fn [t n] (db/start-node! t db n false)))
+        ; A member that exits as it starts, as one refusing files a fault
+        ; damaged does, stays down whatever starts it.
+        _       (Thread/sleep 3000)
+        exited  (set (keep (fn [[n up]] (when-not up n))
+                           (c/on-nodes test ms (fn [_ _] (db/running?)))))
+        _       (swap! (:state db) assoc-in [:impaired :down] exited)
         ; With no writable quorum, as pauses, a partition, full disks or a
         ; member change in doubt leave none, those are healed first, so
         ; the move tests a member rejoining a group that can take it.
@@ -977,6 +985,7 @@
                                  :else nil)))]
           (assoc op :value {:node node, :old old, :new new, :started started
                             :quorum-since t0, :healed-first (boolean healed)
+                            :exited-on-start exited
                             :primary-before primary
                             ; The primary as the wait ends, which a group
                             ; with none as the move began has by then.

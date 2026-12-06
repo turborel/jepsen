@@ -137,7 +137,9 @@ a disk fill takes only members that leave one, counting members down,
 paused, partitioned away or in doubt after a membership change, and while
 a disk is full a kill, pause or partition does too, or is skipped.
 `disk-full-majority` fills a majority by design, and does so only as the
-test's sole fault. With no writable quorum, `readdress` first heals the
+test's sole fault. `readdress` starts every member first and counts one
+that exits as it starts, as one refusing files a fault damaged does, as
+down. With no writable quorum, it first heals the
 pauses, the partition and the full disks in force and settles a member
 change in doubt; a move with still none is skipped, so its two minutes
 count from a moment one exists, and a run with no move performed fails. A
