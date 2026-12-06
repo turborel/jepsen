@@ -977,9 +977,29 @@
                                  :else nil)))]
           (assoc op :value {:node node, :old old, :new new, :started started
                             :quorum-since t0, :healed-first (boolean healed)
-                            :primary-before primary, :last-role @seen
+                            :primary-before primary
+                            ; The primary as the wait ends, which a group
+                            ; with none as the move began has by then.
+                            :primary-after (when-not joined (db/view-primary test db))
+                            :last-role @seen
                             :last-heard-by-primary @heard
                             :rejoined-ms joined}))))))
+
+(defn at-time
+  "A generator of op once, no earlier than secs into the test."
+  [secs op]
+  (reify gen/Generator
+    (op [this test ctx]
+      (if (< (:time ctx) (util/secs->nanos secs))
+        [:pending this]
+        (gen/op op test ctx)))
+    (update [this test ctx event] this)))
+
+(def readdress-at
+  "Seconds into a test with the readdress fault at which one move is made
+  whatever the random mix of faults draws, so every such test moves a
+  member."
+  60)
 
 (defn readdress-package
   [{:keys [faults db interval]}]
@@ -1001,8 +1021,12 @@
 
 (defn from-primary
   "Why node was cut off from primary by the partition in force when op
-  began, which held until it completed, or nil."
+  began, which held until it completed, or nil. primary is one node or a
+  collection of them, the primary before the move and the one as its wait
+  ended, and a partition from any of them counts."
   [history op node primary]
+  (if (coll? primary)
+    (some #(from-primary history op node %) (distinct (remove nil? primary)))
   (when (and primary (not= node primary))
     (let [begun  (:index (or (h/invocation history op) op))
           grudge (reduce (fn [g o]
@@ -1016,7 +1040,7 @@
                          nil history)]
       (when (or (contains? (get grudge node) primary)
                 (contains? (get grudge primary) node))
-        {:partitioned-from primary, :grudge grudge}))))
+        {:partitioned-from primary, :grudge grudge})))))
 
 (defn damaged
   "Why node could not come back whatever its address, as the history's
@@ -1040,8 +1064,8 @@
   "At least one member was moved, and every member moved to a new address
   rejoined the group within two minutes, but one the history shows cut off for the whole of its move,
   by a partition or pauses, from a majority, or by a partition from the
-  primary it had before the move, whose log it cannot fetch while the
-  rest still follow that primary; or one whose disk a fault filled, or
+  primary it had before the move or the one as its wait ended, whose log
+  it cannot fetch while the rest still follow that primary; or one whose disk a fault filled, or
   whose files a fault corrupted, which no address helps."
   []
   (reify checker/Checker
@@ -1057,7 +1081,8 @@
                        (map #(assoc % :cut-off
                                     (or (cut-off history % (:node (:value %)) (:nodes test))
                                         (from-primary history % (:node (:value %))
-                                                      (:primary-before (:value %)))
+                                                      [(:primary-before (:value %))
+                                                       (:primary-after (:value %))])
                                         (damaged history % (:node (:value %)))))))]
         ; A run whose moves were all skipped tested nothing.
         {:valid?          (and (pos? (count ops)) (empty? (remove :cut-off lost)))
@@ -1359,6 +1384,8 @@
         pkg      (nc/compose-packages packages)]
     (-> pkg
         (update :nemesis guard db faults)
+        (cond-> (:readdress faults)
+          (update :generator gen/any (at-time readdress-at {:type :info, :f :readdress})))
         (update :final-generator
                 (fn [fg] (concat (if (sequential? fg) fg [fg])
                                  [(final-start db)]))))))

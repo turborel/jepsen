@@ -130,6 +130,19 @@
                                        :value [:isolated {"n3" #{"n2" "n4"}, "n2" #{"n3"}, "n4" #{"n3"}}]}]
                                      move))))))))
 
+(deftest readdress-primary-after-test
+  (let [move [{:f :readdress, :value nil}
+              {:f :readdress, :value {:node "n1", :old "a", :new "b", :primary-before nil
+                                      :primary-after "n4", :rejoined-ms nil}}]
+        r    (fn [ops] (:valid? (checker/check (nemesis/readdress-checker) {:nodes ["n1" "n2" "n3" "n4" "n5"]}
+                                               (nemesis-history ops) {})))]
+    (testing "with no primary as the move began, a member that never rejoined fails"
+      (is (false? (r move))))
+    (testing "unless a partition held it from the primary as its wait ended"
+      (is (true? (r (concat [{:f :start-partition
+                              :value [:isolated {"n1" #{"n4" "n5"}, "n4" #{"n1"}, "n5" #{"n1"}}]}]
+                            move)))))))
+
 (deftest readdress-damaged-test
   (let [move [{:f :readdress, :value nil}
               {:f :readdress, :value {:node "n2", :old "a", :new "b", :primary-before "n1"
