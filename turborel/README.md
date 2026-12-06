@@ -118,7 +118,9 @@ new address on the Docker network, starts it again, and checks it rejoins
 within two minutes unless the history shows it cut off from a majority,
 partitioned from the primary, its disk filled or its files corrupted;
 it runs `docker` and `sudo` on the control node, as in Actions. `restart`
-restarts the whole group. `standard` is `partition,kill,pause`, and `all`
+restarts the whole group. `watch-replicas` injects nothing; it records the
+REPLICAS rows each node reports, every 5 s, in the history. `standard` is
+`partition,kill,pause`, and `all`
 is every fault but `seed`.
 
 When the time limit is up, every fault is healed, and after

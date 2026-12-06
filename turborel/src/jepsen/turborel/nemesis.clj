@@ -37,6 +37,7 @@
     :kill               ; SIGKILL of one node, the primary, a majority or all, then a restart
     :kill-primary       ; SIGKILL of the primary
     :kill-all           ; SIGKILL of every node at once
+    :watch-replicas     ; no fault: every 5 s, the REPLICAS rows each node reports, kept in the history
     :lazyfs             ; kill, losing every write the node did not fsync
     :torn-write         ; on lazyfs, one node's log write torn: a part persisted, then lazyfs crashes
     :pause              ; SIGSTOP of one node, the primary or a majority, then SIGCONT
@@ -58,8 +59,9 @@
 
 (def all
   "Every fault but seed, which makes a member from a backup in a directory
-  that must not be there yet, as no lazyfs mount allows."
-  (disj fault-names :seed))
+  that must not be there yet, as no lazyfs mount allows, and
+  watch-replicas, which is no fault."
+  (disj fault-names :seed :watch-replicas))
 
 (defn parse-faults
   "Parses --nemesis: fault names and the set names standard, all and none."
@@ -1016,6 +1018,42 @@
          :never-rejoined  (vec (take 8 (remove :cut-off lost)))
          :never-rejoined-cut-off (vec (take 8 (filter :cut-off lost)))}))))
 
+;; Watching the group
+
+(defn replicas-of
+  "The rows of INFORMATION_SCHEMA.REPLICAS node reports, or why it could not."
+  [test node]
+  (try
+    (let [conn (tc/open! (assoc test :connect-timeout 2 :socket-timeout 3000)
+                         (tc/node-url test node))]
+      (try (.setAutoCommit conn true)
+           (tc/query conn (str "SELECT MEMBER, IS_SELF, ROLE, EPOCH, VIEW_NUMBER, IS_CONNECTED, LAST_HEARD_MS"
+                               " FROM INFORMATION_SCHEMA.REPLICAS ORDER BY MEMBER"))
+           (finally (tc/close! conn))))
+    (catch Exception e (:msg (tc/error-of :replicas e)))))
+
+(defn watch-package
+  [{:keys [faults]}]
+  {:generator (when (:watch-replicas faults)
+                (->> (gen/repeat {:type :info, :f :replicas})
+                     (gen/stagger 5)))
+   :nemesis   (reify
+                n/Reflection
+                (fs [_] #{:replicas})
+                n/Nemesis
+                (setup! [this test] this)
+                (invoke! [_ test op]
+                  (let [nodes (:nodes test)
+                        fs    (into {} (map (fn [n] [n (future (replicas-of test n))]) nodes))]
+                    (assoc op :value (into (sorted-map)
+                                           (map (fn [[n f]] [n (deref f 6000 :no-answer)]) fs)))))
+                (teardown! [_ test]))
+   :perf      #{{:name  "replicas"
+                 :fs    #{:replicas}
+                 :start #{}
+                 :stop  #{}
+                 :color "#DDDDDD"}}})
+
 ;; Composition
 
 (defn final-start
@@ -1077,6 +1115,7 @@
                     (member-package sopts)
                     (switchover-package sopts)
                     (readdress-package sopts)
+                    (watch-package sopts)
                     (seed-package sopts)]
                    [(nc/packet-package copts)
                     (nc/file-corruption-package copts)

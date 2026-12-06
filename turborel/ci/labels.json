@@ -41,6 +41,7 @@
   "kill": "kills",
   "kill-primary": "primary killed",
   "kill-all": "whole group killed",
+  "watch-replicas": "replicas watched",
   "lazyfs": "kills + lost un-fsynced writes",
   "pause": "pauses",
   "pause-primary": "primary paused",
