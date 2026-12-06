@@ -12,10 +12,11 @@ The latest release run, 111 tests three times.
 
 | Core commit | Image tag | Suite commit | Passed | Date | Runs |
 |---|---|---|---|---|---|
-| 2e7baa7d3 | `sha-2e7baa7d342f71525b87b7acafcd3cd79bd5e649` | 0ca1f568 | 331 / 333 | 2026-12-06 | [1](https://github.com/turborel/jepsen/actions/runs/47703451170), [2](https://github.com/turborel/jepsen/actions/runs/47703469625), [3](https://github.com/turborel/jepsen/actions/runs/47703487274) |
+| 2e7baa7d3 | `sha-2e7baa7d342f71525b87b7acafcd3cd79bd5e649` | b1e70036 | 332 / 333 | 2026-12-06 | [1](https://github.com/turborel/jepsen/actions/runs/47711928326), [2](https://github.com/turborel/jepsen/actions/runs/47711944605), [3](https://github.com/turborel/jepsen/actions/runs/47711959441) |
 
-Of its two failures, `storage-limit-ser-kill` is #139, and the readdress
-check of `append-rc-all` was the suite's own, mended in b1e70036.
+Its one failure, `users-ser-kill-600s`, is a fault of the server not yet
+filed. A member killed as primary came back without a user it had made and
+the others still hold, and kept lacking it, as primary too, to the end.
 
 Open Turborel issues the release runs' failures map to.
 
