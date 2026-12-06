@@ -1023,8 +1023,8 @@
           hurt {:files-corrupted node})))
 
 (defn readdress-checker
-  "Every member moved to a new address rejoined the group within two
-  minutes, but one the history shows cut off for the whole of its move,
+  "At least one member was moved, and every member moved to a new address
+  rejoined the group within two minutes, but one the history shows cut off for the whole of its move,
   by a partition or pauses, from a majority, or by a partition from the
   primary it had before the move, whose log it cannot fetch while the
   rest still follow that primary; or one whose disk a fault filled, or
@@ -1045,7 +1045,8 @@
                                         (from-primary history % (:node (:value %))
                                                       (:primary-before (:value %)))
                                         (damaged history % (:node (:value %)))))))]
-        {:valid?          (empty? (remove :cut-off lost))
+        ; A run whose moves were all skipped tested nothing.
+        {:valid?          (and (pos? (count ops)) (empty? (remove :cut-off lost)))
          :moves           (count ops)
          :new-addresses   (count moved)
          :rejoined-ms     (mapv (comp :rejoined-ms :value) ops)
@@ -1229,6 +1230,20 @@
               done))))
 
       (teardown! [_ test] (n/teardown! nem test)))))
+
+(defn faults-checker
+  "The nemesis ops the faults performed and those they skipped, by kind,
+  so a run shows its faults ran. It judges nothing."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [ops (filter #(and (= :nemesis (:process %)) (some? (:value %))
+                              (not= :replicas (:f %)))
+                        history)
+            skipped? #(and (map? (:value %)) (:skipped (:value %)))]
+        {:valid?    true
+         :performed (into (sorted-map) (frequencies (map :f (remove skipped? ops))))
+         :skipped   (into (sorted-map) (frequencies (map :f (filter skipped? ops))))}))))
 
 ;; Composition
 

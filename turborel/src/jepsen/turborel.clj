@@ -242,6 +242,9 @@
                                   :panics     (checker/log-file-pattern
                                                 #"panicked at|RUST_BACKTRACE"
                                                 "stdout.log")}
+                           (seq faults)
+                           (assoc :faults (nemesis/faults-checker))
+
                            (contains? faults :member)
                            (assoc :members (nemesis/member-checker))
 

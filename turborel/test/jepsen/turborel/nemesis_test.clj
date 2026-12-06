@@ -169,3 +169,10 @@
       (is (= ["n2"] (nemesis/kept-targets st ms :disk ["n2" "n3" "n4"]))))
     (testing "with a node down, none"
       (is (empty? (nemesis/kept-targets (assoc st :down #{"n2" "n3"}) ms :disk ["n4"]))))))
+
+(deftest readdress-no-moves-test
+  (testing "a run whose moves were all skipped is not a pass"
+    (is (false? (:valid? (checker/check (nemesis/readdress-checker) {:nodes ["n1" "n2" "n3"]}
+                                        (nemesis-history [{:f :readdress, :value nil}
+                                                          {:f :readdress, :value {:node "n1", :skipped :no-writable-quorum}}])
+                                        {}))))))
