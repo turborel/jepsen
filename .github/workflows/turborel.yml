@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       workload:
-        description: "Workload; all for every workload under the nemesis below; nightly for the nightly matrix; release for the nightly matrix and ci/release.json with no test expected to fail, whatever the inputs below"
+        description: "Workload; all for every workload under the nemesis below; nightly for the nightly matrix; release for the nightly matrix and ci/release.json, whatever the inputs below"
         type: string
         default: append
       nemesis:
@@ -100,9 +100,8 @@ jobs:
               if [ "$WORKLOAD" = nightly ]; then
                 matrix=$(jq -c . turborel/ci/nightly.json)
               elif [ "$WORKLOAD" = release ]; then
-                # The release run: every nightly test and the release's own,
-                # none expected to fail.
-                matrix=$(jq -c -s 'add | map(del(.expected_fail))' \
+                # The release run: every nightly test and the release's own.
+                matrix=$(jq -c -s 'add' \
                            turborel/ci/nightly.json turborel/ci/release.json)
               else
                 if [ "$WORKLOAD" = all ]; then
@@ -376,7 +375,6 @@ jobs:
           ISOLATION: ${{ matrix.isolation }}
           CODE: ${{ steps.run.outputs.exit }}
           STORE_URL: ${{ steps.upload.outputs.artifact-url }}
-          EXPECTED_FAIL: ${{ matrix.expected_fail }}
         run: |
           verdict_file=$(find store -name verdict.json | head -1)
           [ -n "$verdict_file" ] || verdict_file=/dev/null
@@ -386,29 +384,20 @@ jobs:
             2) verdict=unknown ;;
             *) verdict=crashed ;;
           esac
-          # A test the matrix expects to fail, for a fault of the server
-          # not yet mended, is told as such and fails no job; one that
-          # passes is told too, as the fault may be mended.
-          found=$verdict
-          if [ -n "$EXPECTED_FAIL" ]; then
-            if [ "$verdict" = valid ]; then verdict=valid-expected-fail
-            else verdict=expected-fail; fi
-          fi
           seed=$(grep -oE 'Seed: [0-9]+' jepsen-run.log 2>/dev/null | head -1 | cut -d' ' -f2)
           why=""
-          if [ "$found" = crashed ]; then
+          if [ "$verdict" = crashed ]; then
             why=$(grep -m1 -A1 "Oh jeez" jepsen-run.log 2>/dev/null | tail -1 | cut -c1-200)
           fi
           jq -n --arg id "$ID" --arg name "$NAME" --arg w "$WORKLOAD" --arg n "$NEMESIS" \
             --arg i "$ISOLATION" --arg v "$verdict" --arg s "$seed" --arg why "$why" \
-            --arg store "$STORE_URL" --arg ef "$EXPECTED_FAIL" --arg found "$found" \
+            --arg store "$STORE_URL" \
             --slurpfile l ci/labels.json --slurpfile r "$verdict_file" '
             ($r[0] // {}) as $r | $l[0].anomalies as $a |
             def plain: map($a[.] // .) | unique;
             {id: $id, name: $name, workload: $w, isolation: $i, nemesis: $n,
              verdict: $v, seed: $s, store: $store,
              why: (if $v == "unknown" then ([$r.unknown[]?.check] | join(", "))
-                   elif ($ef != "") then ($ef + " (" + $found + ")" + (if $why != "" then ": " + $why else "" end))
                    else $why end),
              anomalies: ([$r.failed[]?.found[]] | plain | join("; ")),
              failed: [$r.failed[]?.check],
@@ -439,7 +428,7 @@ jobs:
         if: always()
         env:
           VERDICT: ${{ steps.results.outputs.verdict }}
-        run: test "$VERDICT" = valid || test "$VERDICT" = expected-fail || test "$VERDICT" = valid-expected-fail
+        run: test "$VERDICT" = valid
 
   summary:
     name: "Summary: every test's verdict"
@@ -470,7 +459,7 @@ jobs:
               . as $t | ($jobs[0] | map(select(.name == $t.name)) | first | .url) as $job |
               "| \(.name) | \(.verdict)\(if .why != "" then ": " + .why else "" end) | \(if .anomalies == "" then "" else .anomalies end) | \(.expected) | [job](\($job // "")) · [store](\(.store)) |"' summaries/*.json
             echo
-            echo "**valid**: every check of the history passed. **invalid**: a check found a history the guarantee forbids; the anomaly is named. **unknown**: a check could not decide, as when too few operations succeeded; the check is named. **crashed**: the test itself failed, its first error shown. **expected-fail**: the matrix expects this test to fail, for the fault of the server named, until it is mended; **valid-expected-fail**: such a test passed, so the fault may be mended. \"Allowed at this level\" lists what a weaker isolation level permits and the run found: expected, and not counted against it."
+            echo "**valid**: every check of the history passed. **invalid**: a check found a history the guarantee forbids; the anomaly is named. **unknown**: a check could not decide, as when too few operations succeeded; the check is named. **crashed**: the test itself failed, its first error shown. \"Allowed at this level\" lists what a weaker isolation level permits and the run found: expected, and not counted against it."
             echo
             echo "Seeds, versions and each test's details are in its job's summary. The store of a test is the artifact \`store-<id>\`, \`store.tar.gz\`."
           } >> "$GITHUB_STEP_SUMMARY"

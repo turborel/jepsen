@@ -977,8 +977,7 @@
   "time_limit": 240,
   "nodes": 5,
   "concurrency": "2n",
-  "extra": "",
-  "expected_fail": "a group killed whole under this workload's large writes elects no primary again, cap reached or not"
+  "extra": ""
  },
  {
   "id": "storage-limit-ser-failover",
