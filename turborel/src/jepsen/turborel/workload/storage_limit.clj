@@ -5,8 +5,9 @@
   given in its configuration, as the setting is the node's. Clients insert rows of 2,000 characters into SL_ROWS, ten to a
   transaction, until the limit refuses them; read every row's ID; and now
   and then delete the oldest 500 rows, which frees room once a checkpoint
-  has taken them. At the end the limit is raised fourfold on every node, by
-  SET DATABASE on each, and an insert and a read must succeed.
+  has taken them. At the end the limit is raised fourfold on every node, in
+  its configuration file read again on SIGHUP and by SET DATABASE, and an
+  insert and a read must succeed.
 
   Now and then a client records the bytes each node's directory holds, in
   all and by file (:du), to show the cap holding on disk; the checker
@@ -42,17 +43,28 @@
   (atom 0))
 
 (defn- raise!
-  "Sets the limit to bytes on every node, each by its own address. Returns
-  each node's outcome."
+  "Raises the limit to bytes on every node as the operator does: in each
+  node's configuration file, which SIGHUP makes it read again, so a node
+  that cannot open for want of room takes it with no session
+  (doc/operator/03-databases.md), and by SET DATABASE on the node, for one
+  that serves. Returns each node's outcome: :ok once either took it."
   [test bytes]
   (into (sorted-map)
         (for [node (:nodes test)]
-          [node (try (let [^java.sql.Connection c (tc/open! test (tc/node-url test node))]
-                       (try (.setAutoCommit c true)
-                            (tc/ddl! c (str "SET DATABASE " (:storage-limit-setting test) " = " bytes))
-                            :ok
-                            (finally (tc/close! c))))
-                     (catch Exception e (tc/error-of :raise e)))])))
+          (let [hup (try (c/on-nodes test [node]
+                                     (fn [_ _]
+                                       (c/su (c/exec :sed :-i (str "s/^MAX_BYTES = .*/MAX_BYTES = " bytes "/")
+                                                     db/config-file)
+                                             (db/signal! "HUP"))
+                                       :ok))
+                         (catch Exception e (.getMessage e)))
+                sql (try (let [^java.sql.Connection c (tc/open! test (tc/node-url test node))]
+                           (try (.setAutoCommit c true)
+                                (tc/ddl! c (str "SET DATABASE " (:storage-limit-setting test) " = " bytes))
+                                :ok
+                                (finally (tc/close! c))))
+                         (catch Exception e (tc/error-of :raise e)))]
+            [node (if (or (= :ok sql) (= :ok (get hup node))) :ok {:sql sql, :sighup hup})]))))
 
 (defn du
   "The bytes this node's directory holds, in all and by each entry of the
