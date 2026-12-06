@@ -130,6 +130,14 @@ has, for isolating one: a majority's packets delayed 200 ms ±100 ms from
 `partition,kill,pause`, and `all`
 is every fault but `seed`.
 
+The faults never by design leave fewer writable members than a quorum:
+a disk fill takes only members that leave one, counting members down,
+paused, partitioned away or in doubt after a membership change, and while
+a disk is full a kill, pause or partition does too, or is skipped.
+`disk-full-majority` fills a majority by design, and does so only as the
+test's sole fault. A move by `readdress` with no writable quorum is
+skipped, so its two minutes count from a moment one exists.
+
 When the time limit is up, every fault is healed, and after
 `--recovery-time` each workload reads its final state, retrying until it
 can; a group that serves no final read fails the `recovery` check.

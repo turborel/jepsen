@@ -318,6 +318,7 @@
                           ; meanwhile, so a group left without a majority
                           ; would commit nothing to write the log with.
                           _          (c/on-nodes test (fn [t n] (db/start-node! t db n false)))
+                          _          (swap! (:state db) assoc-in [:impaired :down] #{})
                           fired      (get (c/on-nodes test [node]
                                                       (fn [t n] (db/tear-write! t db n occurrence)))
                                           node)]
@@ -922,7 +923,9 @@
 (defn readdress!
   "Starts every member, stops one drawn at random, moves it to a new
   address, starts it again, and waits up to two minutes for it to say it
-  is a backup or primary and for the primary to hear it."
+  is a backup or primary and for the primary to hear it. The two minutes
+  count from a moment a writable quorum exists, :quorum-since; with none,
+  as faults in force leave none, it moves nothing and says why."
   [test db op]
   (let [node    (rand/nth (vec (keys (:members @(:state db)))))
         ; Every member running first: the nemesis waits here for the
@@ -930,28 +933,37 @@
         ; again by nothing else meanwhile, so a group left without a
         ; majority would have no primary for the member to rejoin.
         _       (c/on-nodes test (fn [t n] (db/start-node! t db n false)))
+        _       (swap! (:state db) assoc-in [:impaired :down] #{})
+        st      (impaired db)
         primary (db/view-primary test db)
         seen    (atom nil)
         heard   (atom nil)]
-    (c/on-nodes test [node] (fn [_ _] (db/kill-node! db)))
-    (let [[old new] (move! node)
-          started  (c/on-nodes test [node] (fn [t n] (db/start-node! t db n false)))
-          t0       (System/currentTimeMillis)
-          joined   (loop []
-                     (let [r (db/node-role test node)]
-                       (reset! seen r)
-                       (cond (and (#{"BACKUP" "PRIMARY"} (:role r))
-                                  (reset! heard (member-joined? test db node)))
-                             (- (System/currentTimeMillis) t0)
+    (if-not (quorum-possible? st (keys (:members @(:state db))))
+      ; With no writable quorum, as faults the nemesis holds in force
+      ; leave none, there is no group for a moved member to rejoin, and
+      ; none comes back while this op holds the nemesis: no move.
+      (assoc op :value {:node node, :skipped :no-writable-quorum, :impaired st})
+      (do
+        (c/on-nodes test [node] (fn [_ _] (db/kill-node! db)))
+        (let [[old new] (move! node)
+              started  (c/on-nodes test [node] (fn [t n] (db/start-node! t db n false)))
+              t0       (System/currentTimeMillis)
+              joined   (loop []
+                         (let [r (db/node-role test node)]
+                           (reset! seen r)
+                           (cond (and (#{"BACKUP" "PRIMARY"} (:role r))
+                                      (reset! heard (member-joined? test db node)))
+                                 (- (System/currentTimeMillis) t0)
 
-                             (< (- (System/currentTimeMillis) t0) 120000)
-                             (do (Thread/sleep 1000) (recur))
+                                 (< (- (System/currentTimeMillis) t0) 120000)
+                                 (do (Thread/sleep 1000) (recur))
 
-                             :else nil)))]
-      (assoc op :value {:node node, :old old, :new new, :started started
-                        :primary-before primary, :last-role @seen
-                        :last-heard-by-primary @heard
-                        :rejoined-ms joined}))))
+                                 :else nil)))]
+          (assoc op :value {:node node, :old old, :new new, :started started
+                            :quorum-since t0
+                            :primary-before primary, :last-role @seen
+                            :last-heard-by-primary @heard
+                            :rejoined-ms joined}))))))
 
 (defn readdress-package
   [{:keys [faults db interval]}]
@@ -1019,8 +1031,11 @@
   (reify checker/Checker
     (check [_ test history _]
       (let [ops   (filter #(and (= :nemesis (:process %)) (= :readdress (:f %))
-                                (map? (:value %)))
+                                (map? (:value %)) (not (:skipped (:value %))))
                           history)
+            skipped (filter #(and (= :nemesis (:process %)) (= :readdress (:f %))
+                                  (:skipped (:value %)))
+                            history)
             moved (filter #(not= (:old (:value %)) (:new (:value %))) ops)
             lost  (->> (remove #(:rejoined-ms (:value %)) ops)
                        (map #(assoc % :cut-off
@@ -1033,7 +1048,8 @@
          :new-addresses   (count moved)
          :rejoined-ms     (mapv (comp :rejoined-ms :value) ops)
          :never-rejoined  (vec (take 8 (remove :cut-off lost)))
-         :never-rejoined-cut-off (vec (take 8 (filter :cut-off lost)))}))))
+         :never-rejoined-cut-off (vec (take 8 (filter :cut-off lost)))
+         :moves-skipped-no-quorum (count skipped)}))))
 
 ;; A slow majority
 
@@ -1084,6 +1100,136 @@
                  :start #{}
                  :stop  #{}
                  :color "#DDDDDD"}}})
+
+;; A writable quorum kept
+
+(defn quorum-possible?
+  "Can members still form a writable quorum, given st: a map of :disk, the
+  nodes whose disk a fault filled; :down and :paused; :grudge, the
+  partition in force (a node to the nodes it drops); and :in-doubt, nodes
+  whose membership a member change left unknown, counted as members that
+  cannot be relied on to write? A quorum is a majority of the members and
+  those in doubt, linked to one another, none of them impaired."
+  [st members]
+  (let [all     (distinct (concat members (:in-doubt st)))
+        q       (inc (quot (count all) 2))
+        bad     (into (set (:in-doubt st))
+                      (concat (:disk st) (:down st) (:paused st)))
+        ok      (remove bad members)
+        g       (:grudge st)
+        linked? (fn [a b] (not (or (contains? (get g a) b) (contains? (get g b) a))))
+        comps   (loop [left (set ok), comps []]
+                  (if-let [x (first left)]
+                    (let [c (loop [c #{x}, frontier [x]]
+                              (if-let [y (first frontier)]
+                                (let [nb (filter #(and (not (c %)) (linked? y %)) left)]
+                                  (recur (into c nb) (into (vec (rest frontier)) nb)))
+                                c))]
+                      (recur (apply disj left c) (conj comps c)))
+                    comps))]
+    (<= q (reduce max 0 (map count comps)))))
+
+(defn keep-quorum
+  "Of targets, those a fault may impair, taken in order, so a writable
+  quorum of members stays possible: each is added to the impairment key k
+  of st only while it does."
+  [st members k targets]
+  (reduce (fn [taken t]
+            (if (quorum-possible? (update st k (fnil conj #{}) t) members)
+              (do (vreset! taken (conj @taken t)) taken)
+              taken))
+          (volatile! [])
+          targets))
+
+(defn kept-targets
+  [st members k targets]
+  @(keep-quorum st members k targets))
+
+(defn impaired
+  "The impairment state the guard keeps, in db's state."
+  [db]
+  (merge {:disk #{}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}}
+         (:impaired @(:state db))))
+
+(defn note!
+  "Updates the impairment state from a completed nemesis op."
+  [db op]
+  (let [v (:value op)
+        hit (fn [ks] (when (map? v) (set (keep (fn [[n r]] (when (ks r) n)) v))))]
+    (swap! (:state db) update :impaired
+           (fn [st]
+             (let [st (merge {:disk #{}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}} st)]
+               (case (:f op)
+                 :fill-disk          (update st :disk into (when (map? v) (keys v)))
+                 :fill-disk-majority (update st :disk into (when (map? v) (keys v)))
+                 :free-disk          (assoc st :disk #{})
+                 :kill               (update st :down into (hit #{:killed}))
+                 :start              (update st :down #(apply disj % (hit #{:started :already-running})))
+                 :restart-cluster    (assoc st :down #{})
+                 :pause              (update st :paused into (hit #{:paused}))
+                 :resume             (update st :paused #(apply disj % (hit #{:resumed})))
+                 :start-partition    (assoc st :grudge (cond (map? v) v
+                                                             (and (vector? v) (map? (second v))) (second v)
+                                                             :else (:grudge st)))
+                 :stop-partition     (assoc st :grudge nil)
+                 (:remove-member :add-member)
+                 (if (and (map? v) (:error v))
+                   (update st :in-doubt conj (or (:removed v) (:added v)))
+                   (update st :in-doubt disj (or (:removed v) (:added v))))
+                 st))))))
+
+(defn guard
+  "Wraps nemesis so the faults it injects never by design leave fewer
+  writable members than a quorum: a disk fill takes only targets that
+  leave one, and while a disk is full a kill, pause or partition does too,
+  or is skipped. fill-disk-majority, which fills a majority by design, is
+  let be only in a test whose faults are it alone. Every completed op
+  updates the state the guard keeps."
+  [nem db faults]
+  (let [members (fn [] (keys (:members @(:state db))))]
+    (reify
+      n/Reflection
+      (fs [_] (n/fs nem))
+
+      n/Nemesis
+      (setup! [this test] (n/setup! nem test) this)
+
+      (invoke! [_ test op]
+        (let [st  (impaired db)
+              ms  (members)
+              op' (case (:f op)
+                    :fill-disk
+                    (let [ts (kept-targets st ms :disk (nc/db-nodes test db (:value op)))]
+                      (if (seq ts) (assoc op :value (vec ts)) (assoc op ::skip :no-writable-quorum)))
+
+                    :fill-disk-majority
+                    (if (every? #{:disk-full-majority :watch-replicas} faults)
+                      op
+                      (assoc op ::skip :no-writable-quorum))
+
+                    (:kill :pause)
+                    (if (empty? (:disk st))
+                      op
+                      (let [k  (if (= :kill (:f op)) :down :paused)
+                            ts (kept-targets st ms k (nc/db-nodes test db (:value op)))]
+                        (if (seq ts) (assoc op :value (vec ts)) (assoc op ::skip :no-writable-quorum))))
+
+                    :start-partition
+                    (if (empty? (:disk st))
+                      op
+                      (let [g (nc/grudge test db (:value op))]
+                        (if (quorum-possible? (assoc st :grudge g) ms)
+                          (assoc op :value g)
+                          (assoc op ::skip :no-writable-quorum))))
+
+                    op)]
+          (if-let [why (::skip op')]
+            (assoc op :value {:skipped why, :impaired st})
+            (let [done (n/invoke! nem test op')]
+              (note! db done)
+              done))))
+
+      (teardown! [_ test] (n/teardown! nem test)))))
 
 ;; Composition
 
@@ -1162,6 +1308,8 @@
                          (assoc (nc/db-package (assoc copts :faults #{}))
                                 :generator nil)))
         pkg      (nc/compose-packages packages)]
-    (update pkg :final-generator
-            (fn [fg] (concat (if (sequential? fg) fg [fg])
-                             [(final-start db)])))))
+    (-> pkg
+        (update :nemesis guard db faults)
+        (update :final-generator
+                (fn [fg] (concat (if (sequential? fg) fg [fg])
+                                 [(final-start db)]))))))

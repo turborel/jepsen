@@ -142,3 +142,30 @@
       (is (false? (r (concat [{:f :fill-disk, :value {"n2" {:filled 1}}} {:f :free-disk, :value {"n2" :freed}}] move)))))
     (testing "a member whose files were corrupted is excused"
       (is (true? (r (concat [{:f :bitflip, :value {"n2" {:file "x"}}}] move)))))))
+
+(deftest quorum-possible-test
+  (let [ms ["n1" "n2" "n3" "n4" "n5"]
+        st {:disk #{}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}}]
+    (testing "a healthy group"
+      (is (nemesis/quorum-possible? st ms)))
+    (testing "two full disks of five leave a quorum, three do not"
+      (is (nemesis/quorum-possible? (assoc st :disk #{"n1" "n2"}) ms))
+      (is (not (nemesis/quorum-possible? (assoc st :disk #{"n1" "n2" "n3"}) ms))))
+    (testing "full disks and a kill together"
+      (is (not (nemesis/quorum-possible? (assoc st :disk #{"n1" "n2"} :down #{"n3"}) ms))))
+    (testing "a partition leaving no linked majority of the writable"
+      (is (not (nemesis/quorum-possible?
+                 (assoc st :disk #{"n5"}
+                        :grudge {"n1" #{"n3" "n4"}, "n2" #{"n3" "n4"}, "n3" #{"n1" "n2"}, "n4" #{"n1" "n2"}})
+                 ms))))
+    (testing "a member in doubt counts toward the quorum and cannot be relied on"
+      (is (not (nemesis/quorum-possible? (assoc st :disk #{"n2"} :in-doubt #{"n4"})
+                                         ["n1" "n2" "n3"]))))))
+
+(deftest kept-targets-test
+  (let [ms ["n1" "n2" "n3" "n4" "n5"]
+        st {:disk #{"n1"}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}}]
+    (testing "a fill takes targets only while a quorum is left"
+      (is (= ["n2"] (nemesis/kept-targets st ms :disk ["n2" "n3" "n4"]))))
+    (testing "with a node down, none"
+      (is (empty? (nemesis/kept-targets (assoc st :down #{"n2" "n3"}) ms :disk ["n4"]))))))
