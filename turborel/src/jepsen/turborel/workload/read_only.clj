@@ -89,16 +89,28 @@
 
 (defn windows
   "The spans of history indices in which the switch was surely on: from the
-  completion of a switch on to the invocation of the next switch."
+  completion of a switch on to the invocation of the next switch. A switch
+  on that overlapped another switch in time opens no span, as either may
+  have taken effect last; nor does one after a switch whose outcome is
+  unknown (:info), which may take effect at any time after."
   [history]
-  (let [sw (filter #(= :switch (:f %)) (h/client-ops history))]
-    (->> (partition-all 2 1 (filter #(not= :invoke (:type %)) sw))
-         (keep (fn [[done nxt]]
-                 (when (and (= :ok (:type done)) (true? (:value done)))
-                   [(:index done)
-                    (if nxt
-                      (:index (h/invocation history nxt))
-                      Long/MAX_VALUE)]))))))
+  (let [sw    (filter #(= :switch (:f %)) (h/client-ops history))
+        done  (filter #(not= :invoke (:type %)) sw)
+        span  (fn [op] [(:index (h/invocation history op)) (:index op)])
+        spans (map span done)
+        unknown (keep #(when (= :info (:type %)) (first (span %))) done)]
+    (->> (partition-all 2 1 done)
+         (keep (fn [[op nxt]]
+                 (let [[a b] (span op)]
+                   (when (and (= :ok (:type op)) (true? (:value op))
+                              ; No other switch overlapped this one.
+                              (not-any? (fn [[c d]] (and (not= [c d] [a b]) (< c b) (< a d)))
+                                        spans)
+                              ; No switch of unknown outcome began before it.
+                              (not-any? #(< % b) unknown))
+                     [b (if nxt
+                          (first (span nxt))
+                          Long/MAX_VALUE)])))))))
 
 (defn checker
   []
