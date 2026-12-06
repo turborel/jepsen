@@ -198,6 +198,8 @@
                              :torn-write torn?
                              :torn-write-node (when torn? (rand/nth (vec (:nodes opts))))
                              :seed     seed
+                             :tick-ms  (or (:tick-ms opts)
+                                           (if (some #{:packet :slow-majority} faults) 500 100))
                              :cert-dir cert-dir
                              :ca-file  (str cert-dir "/ca.pem")
                              :lazyfs   (or (:lazyfs opts) (contains? faults :lazyfs) torn?)
@@ -300,8 +302,7 @@
     :default  5
     :parse-fn parse-long]
 
-   [nil "--tick-ms MS" "REPLICATION.TICK_MS."
-    :default  100
+   [nil "--tick-ms MS" "REPLICATION.TICK_MS. By default 100, or 500 where packet or slow-majority delays packets up to 300 ms, as a node's three ticks to connect must outlast the time a connection takes (doc/operator/09-replication.md)."
     :parse-fn parse-long]
 
    [nil "--recovery-time SECONDS" "How long to wait after healing before the final operations."

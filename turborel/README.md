@@ -103,7 +103,10 @@ libfaketime fakes the wall clock alone, leaving CLOCK_MONOTONIC to the
 kernel; it would fake that with values of the wall clock that the kernel's
 own timeouts do not share, so a process's timed waits never end.
 `--faketime-monotonic fake` fakes it all the same. `packet`
-delays, drops, duplicates and reorders packets. `file-corruption` flips
+delays, drops, duplicates and reorders packets; with it, or with
+`slow-majority`, REPLICATION.TICK_MS is 500 unless `--tick-ms` says
+otherwise, as a node's three ticks to connect must outlast a connection
+the delay slows. `file-corruption` flips
 bits in and truncates one node's files. `disk-full` fills one node's data
 file system, and `disk-full-majority` a majority's, the primary's among them,
 each until its turboreld fails a write. `member` removes and adds members by `ALTER DATABASE
