@@ -925,9 +925,11 @@
 (defn readdress!
   "Starts every member, stops one drawn at random, moves it to a new
   address, starts it again, and waits up to two minutes for it to say it
-  is a backup or primary and for the primary to hear it. The two minutes
-  count from a moment a writable quorum exists, :quorum-since; with none,
-  as faults in force leave none, it moves nothing and says why."
+  is a backup or primary and for the primary to hear it. With no
+  writable quorum, as faults in force leave none, it heals the pauses,
+  the partition and the full disks, and settles a membership in doubt,
+  first. The two minutes count from a moment a writable quorum exists,
+  :quorum-since; if there is still none, it moves nothing and says why."
   [test db op]
   (let [node    (rand/nth (vec (keys (:members @(:state db)))))
         ; Every member running first: the nemesis waits here for the
@@ -936,6 +938,18 @@
         ; majority would have no primary for the member to rejoin.
         _       (c/on-nodes test (fn [t n] (db/start-node! t db n false)))
         _       (swap! (:state db) assoc-in [:impaired :down] #{})
+        ; With no writable quorum, as pauses, a partition, full disks or a
+        ; member change in doubt leave none, those are healed first, so
+        ; the move tests a member rejoining a group that can take it.
+        healed  (when-not (quorum-possible? (impaired db) (keys (:members @(:state db))))
+                  (c/on-nodes test (fn [_ _] (db/signal! "CONT")))
+                  (net/heal! (:net test) test)
+                  (c/on-nodes test (fn [_ _] (free-disk!)))
+                  (let [known (refresh-members! test db)]
+                    (swap! (:state db) update :impaired
+                           #(cond-> (assoc % :paused #{}, :grudge nil, :disk #{})
+                              known (assoc :in-doubt #{}))))
+                  true)
         st      (impaired db)
         primary (db/view-primary test db)
         seen    (atom nil)
@@ -962,7 +976,7 @@
 
                                  :else nil)))]
           (assoc op :value {:node node, :old old, :new new, :started started
-                            :quorum-since t0
+                            :quorum-since t0, :healed-first (boolean healed)
                             :primary-before primary, :last-role @seen
                             :last-heard-by-primary @heard
                             :rejoined-ms joined}))))))
