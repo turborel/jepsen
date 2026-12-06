@@ -1194,7 +1194,8 @@
 
 (defn guard
   "Wraps nemesis so the faults it injects never by design leave fewer
-  writable members than a quorum: a disk fill takes only targets that
+  writable members than a quorum, and so a file fault aimed at a member
+  whose data directory is being made again is skipped as :rebuilding: a disk fill takes only targets that
   leave one, and while a disk is full a kill, pause or partition does too,
   or is skipped. fill-disk-majority, which fills a majority by design, is
   let be only in a test whose faults are it alone. Every completed op
@@ -1239,7 +1240,17 @@
                     op)]
           (if-let [why (::skip op')]
             (assoc op :value {:skipped why, :impaired st})
-            (let [done (n/invoke! nem test op')]
+            (let [done (if (#{:bitflip :truncate :tear-write} (:f op'))
+                         ; A file fault aimed at a member whose data
+                         ; directory is being made again, as one re-added
+                         ; fetches its state, finds no files to damage.
+                         (try (n/invoke! nem test op')
+                              (catch Exception e
+                                (if (re-find #"No such file or directory" (str (.getMessage e)))
+                                  (assoc op' :value {:skipped :rebuilding
+                                                     :error (first (str/split-lines (str (.getMessage e))))})
+                                  (throw e))))
+                         (n/invoke! nem test op'))]
               (note! db done)
               done))))
 

@@ -138,8 +138,9 @@ a disk is full a kill, pause or partition does too, or is skipped.
 test's sole fault. With no writable quorum, `readdress` first heals the
 pauses, the partition and the full disks in force and settles a member
 change in doubt; a move with still none is skipped, so its two minutes
-count from a moment one exists, and a run with no move performed fails. The `faults` check lists each run's nemesis ops
-performed and skipped, by kind.
+count from a moment one exists, and a run with no move performed fails. A file fault aimed at a member whose data directory is
+being made again is skipped as `:rebuilding`. The `faults` check lists each
+run's nemesis ops performed and skipped, by kind.
 
 When the time limit is up, every fault is healed, and after
 `--recovery-time` each workload reads its final state, retrying until it
