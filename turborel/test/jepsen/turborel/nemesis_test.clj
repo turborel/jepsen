@@ -176,3 +176,20 @@
                                         (nemesis-history [{:f :readdress, :value nil}
                                                           {:f :readdress, :value {:node "n1", :skipped :no-writable-quorum}}])
                                         {}))))))
+
+(deftest file-fault-skip-test
+  (let [members #{"n2" "n3" "n4" "n5"}
+        e       (fn [node err]
+                  (ex-info (str "Command exited with non-zero status 1 on node " node
+                                ":\nsudo bitflip\n\nSTDERR:\n" err)
+                           {}))]
+    (testing "a node no longer a member is :removed"
+      (is (= :removed (:skipped (nemesis/file-fault-skip
+                                  members (e "n1" "open : no such file or directory"))))))
+    (testing "a member whose directory is being made again is :rebuilding"
+      (is (= {:skipped :rebuilding, :node "n3"}
+             (select-keys (nemesis/file-fault-skip
+                            members (e "n3" "find: '/var/lib/turborel/data/log': No such file or directory"))
+                          [:skipped :node]))))
+    (testing "any other failure is not a skip"
+      (is (nil? (nemesis/file-fault-skip members (e "n3" "Permission denied")))))))

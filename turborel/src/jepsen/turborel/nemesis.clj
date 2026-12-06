@@ -1192,14 +1192,28 @@
                    (update st :in-doubt disj (or (:removed v) (:added v))))
                  st))))))
 
+(defn file-fault-skip
+  "The skip a file fault that threw e is recorded as, or nil when e is not
+  one of finding no file to damage. A node removed from the group has its
+  data directory taken away, and one added again has none until it has
+  fetched its state, so a fault aimed at either finds nothing there."
+  [members ^Throwable e]
+  (let [msg (str (.getMessage e))]
+    (when (re-find #"(?i)no such file or directory" msg)
+      (let [node (second (re-find #"on node (\S+?):" msg))]
+        {:skipped (if (and node (not (contains? members node))) :removed :rebuilding)
+         :node    node
+         :error   (first (str/split-lines msg))}))))
+
 (defn guard
   "Wraps nemesis so the faults it injects never by design leave fewer
-  writable members than a quorum, and so a file fault aimed at a member
-  whose data directory is being made again is skipped as :rebuilding: a disk fill takes only targets that
+  writable members than a quorum. A disk fill takes only targets that
   leave one, and while a disk is full a kill, pause or partition does too,
   or is skipped. fill-disk-majority, which fills a majority by design, is
-  let be only in a test whose faults are it alone. Every completed op
-  updates the state the guard keeps."
+  let be only in a test whose faults are it alone. A file fault that
+  finds no file to damage is skipped: as :removed on a node no longer a
+  member, as :rebuilding on one whose data directory is being made again.
+  Every completed op updates the state the guard keeps."
   [nem db faults]
   (let [members (fn [] (keys (:members @(:state db))))]
     (reify
@@ -1241,14 +1255,10 @@
           (if-let [why (::skip op')]
             (assoc op :value {:skipped why, :impaired st})
             (let [done (if (#{:bitflip :truncate :tear-write} (:f op'))
-                         ; A file fault aimed at a member whose data
-                         ; directory is being made again, as one re-added
-                         ; fetches its state, finds no files to damage.
                          (try (n/invoke! nem test op')
                               (catch Exception e
-                                (if (re-find #"No such file or directory" (str (.getMessage e)))
-                                  (assoc op' :value {:skipped :rebuilding
-                                                     :error (first (str/split-lines (str (.getMessage e))))})
+                                (if-let [skip (file-fault-skip (set (members)) e)]
+                                  (assoc op' :value skip)
                                   (throw e))))
                          (n/invoke! nem test op'))]
               (note! db done)
