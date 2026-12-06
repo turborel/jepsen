@@ -908,11 +908,16 @@
     (catch Exception _ false)))
 
 (defn readdress!
-  "Stops a member drawn at random, moves it to a new address, starts it
-  again, and waits up to two minutes for it to say it is a backup or
-  primary and for the primary to hear it."
+  "Starts every member, stops one drawn at random, moves it to a new
+  address, starts it again, and waits up to two minutes for it to say it
+  is a backup or primary and for the primary to hear it."
   [test db op]
   (let [node    (rand/nth (vec (keys (:members @(:state db)))))
+        ; Every member running first: the nemesis waits here for the
+        ; moved member, and a member another fault killed is started
+        ; again by nothing else meanwhile, so a group left without a
+        ; majority would have no primary for the member to rejoin.
+        _       (c/on-nodes test (fn [t n] (db/start-node! t db n false)))
         primary (db/view-primary test db)
         seen    (atom nil)
         heard   (atom nil)]
