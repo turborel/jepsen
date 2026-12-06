@@ -1131,21 +1131,18 @@
                     comps))]
     (<= q (reduce max 0 (map count comps)))))
 
-(defn keep-quorum
+(defn kept-targets
   "Of targets, those a fault may impair, taken in order, so a writable
   quorum of members stays possible: each is added to the impairment key k
-  of st only while it does."
+  of st, with those taken before it, only while one does."
   [st members k targets]
-  (reduce (fn [taken t]
-            (if (quorum-possible? (update st k (fnil conj #{}) t) members)
-              (do (vreset! taken (conj @taken t)) taken)
-              taken))
-          (volatile! [])
-          targets))
-
-(defn kept-targets
-  [st members k targets]
-  @(keep-quorum st members k targets))
+  (first (reduce (fn [[taken st] t]
+                   (let [st' (update st k (fnil conj #{}) t)]
+                     (if (quorum-possible? st' members)
+                       [(conj taken t) st']
+                       [taken st])))
+                 [[] st]
+                 targets)))
 
 (defn impaired
   "The impairment state the guard keeps, in db's state."
