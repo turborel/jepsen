@@ -14,9 +14,7 @@ The latest release run, 111 tests three times.
 |---|---|---|---|---|---|
 | 2e7baa7d3 | `sha-2e7baa7d342f71525b87b7acafcd3cd79bd5e649` | b1e70036 | 332 / 333 | 2026-12-06 | [1](https://github.com/turborel/jepsen/actions/runs/47711928326), [2](https://github.com/turborel/jepsen/actions/runs/47711944605), [3](https://github.com/turborel/jepsen/actions/runs/47711959441) |
 
-Its one failure, `users-ser-kill-600s`, is a fault of the server not yet
-filed. A member killed as primary came back without a user it had made and
-the others still hold, and kept lacking it, as primary too, to the end.
+Its one failure, `users-ser-kill-600s`, is #140.
 
 Open Turborel issues the release runs' failures map to.
 
@@ -25,6 +23,7 @@ Open Turborel issues the release runs' failures map to.
 | [#135](https://github.com/turborel/turborel/issues/135) | A backup reopened after a crash that loses unsynced writes lists fewer users than it listed before (`users-ser-lazyfs`, `:forgotten`). |
 | [#138](https://github.com/turborel/turborel/issues/138) | Under a ring partition no view forms though a member reaches a majority, so a moved member never rejoins (`g2-ser-all`, `readdress`). |
 | [#139](https://github.com/turborel/turborel/issues/139) | A member made anew refuses the test's user with 28000 until its group's state is installed (`storage-limit-ser-kill`, `:unclean`). |
+| [#140](https://github.com/turborel/turborel/issues/140) | A member killed as primary comes back without a user it made, which the others hold, and lacks it to the end, as primary too (`users-ser-kill-600s`, `:forgotten`, `:missing-at-end`). |
 
 ## Quickstart
 
