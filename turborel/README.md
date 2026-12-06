@@ -193,11 +193,9 @@ skipped.
 A release run is three such runs on one image. Every check of every test is
 strict, and a test whose check fails, or that cannot tell, fails its job.
 
-A nightly entry may carry `expected_fail`, naming a fault of the server not
-yet mended. Its test then fails no job and is shown as `expected-fail`, or
-`valid-expected-fail` once it passes. One entry carries it today,
-`storage-limit-ser-kill`. The release run strips every `expected_fail`, so
-nothing is expected to fail there.
+No test is ever expected to fail, in the release run, the nightly or a run
+by hand. A test that finds a fault of the server stays red until the fix
+lands in Turborel, and the Status section above names the issue it maps to.
 
 ## Results
 
