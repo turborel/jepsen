@@ -119,7 +119,11 @@ within two minutes unless the history shows it cut off from a majority,
 partitioned from the primary, its disk filled or its files corrupted;
 it runs `docker` and `sudo` on the control node, as in Actions. `restart`
 restarts the whole group. `watch-replicas` injects nothing; it records the
-REPLICAS rows each node reports, every 5 s, in the history. `standard` is
+REPLICAS rows each node reports, every 5 s, in the history. `slow-majority`,
+`restart-cluster` and `remove-first` are fixed schedules of faults `all`
+has, for isolating one: a majority's packets delayed 200 ms ±100 ms from
+5 s on, the whole group restarted every 60 s or so, and one member removed
+10 s in. `standard` is
 `partition,kill,pause`, and `all`
 is every fault but `seed`.
 

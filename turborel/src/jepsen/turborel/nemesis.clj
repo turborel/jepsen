@@ -38,6 +38,9 @@
     :kill-primary       ; SIGKILL of the primary
     :kill-all           ; SIGKILL of every node at once
     :watch-replicas     ; no fault: every 5 s, the REPLICAS rows each node reports, kept in the history
+    :slow-majority      ; 200 ms ±100 ms of delay on a majority's packets, from 5 s on, until healed
+    :restart-cluster    ; the whole group stopped by SIGTERM and started again, every 60 s or so
+    :remove-first       ; one member removed 10 s in, and never added back
     :lazyfs             ; kill, losing every write the node did not fsync
     :torn-write         ; on lazyfs, one node's log write torn: a part persisted, then lazyfs crashes
     :pause              ; SIGSTOP of one node, the primary or a majority, then SIGCONT
@@ -59,9 +62,10 @@
 
 (def all
   "Every fault but seed, which makes a member from a backup in a directory
-  that must not be there yet, as no lazyfs mount allows, and
-  watch-replicas, which is no fault."
-  (disj fault-names :seed :watch-replicas))
+  that must not be there yet, as no lazyfs mount allows; watch-replicas,
+  which is no fault; and slow-majority, restart-cluster and remove-first,
+  fixed schedules of faults all has already, for isolating one."
+  (disj fault-names :seed :watch-replicas :slow-majority :restart-cluster :remove-first))
 
 (defn parse-faults
   "Parses --nemesis: fault names and the set names standard, all and none."
@@ -362,11 +366,15 @@
 
 (defn restart-package
   [{:keys [faults db interval]}]
-  (let [needed? (:restart faults)]
-    {:generator (when needed?
-                  (->> (gen/mix [(gen/repeat {:type :info, :f :restart-cluster})
-                                 (gen/repeat {:type :info, :f :rolling-restart})])
-                       (gen/stagger (* 3 interval))))
+  (let [needed? (or (:restart faults) (:restart-cluster faults))]
+    {:generator (cond (:restart faults)
+                      (->> (gen/mix [(gen/repeat {:type :info, :f :restart-cluster})
+                                     (gen/repeat {:type :info, :f :rolling-restart})])
+                           (gen/stagger (* 3 interval)))
+
+                      (:restart-cluster faults)
+                      (->> (gen/repeat {:type :info, :f :restart-cluster})
+                           (gen/stagger 60)))
      :nemesis   (restart-nemesis db)
      :perf      #{{:name  "restart"
                    :fs    #{:restart-cluster :rolling-restart}
@@ -581,7 +589,11 @@
 
                                   :else :remove-member)
                      :value nil}))]
-    {:generator       (when needed? (gen/stagger (* 2 interval) op))
+    {:generator       (cond needed?
+                            (gen/stagger (* 2 interval) op)
+
+                            (:remove-first faults)
+                            [(gen/sleep 10) {:type :info, :f :remove-member, :value nil}])
      :final-generator nil
      :nemesis         (member-nemesis db)
      :perf            #{{:name  "member"
@@ -1023,6 +1035,20 @@
          :never-rejoined  (vec (take 8 (remove :cut-off lost)))
          :never-rejoined-cut-off (vec (take 8 (filter :cut-off lost)))}))))
 
+;; A slow majority
+
+(defn slow-majority-package
+  "200 ms ±100 ms of delay on a majority's packets, begun 5 s in and kept
+  until the final heal, by jepsen.nemesis.combined's packet nemesis."
+  [{:keys [faults db]}]
+  (when (:slow-majority faults)
+    (assoc (nc/packet-package {:db db, :faults #{:packet}
+                               :packet {:targets [:majority]
+                                        :behaviors [{:delay {:time :200ms, :jitter :100ms}}]}})
+           :generator [(gen/sleep 5)
+                       {:type :info, :f :start-packet
+                        :value [:majority {:delay {:time :200ms, :jitter :100ms}}]}])))
+
 ;; Watching the group
 
 (defn replicas-of
@@ -1120,6 +1146,7 @@
                     (member-package sopts)
                     (switchover-package sopts)
                     (readdress-package sopts)
+                    (slow-majority-package sopts)
                     (watch-package sopts)
                     (seed-package sopts)]
                    [(nc/packet-package copts)
