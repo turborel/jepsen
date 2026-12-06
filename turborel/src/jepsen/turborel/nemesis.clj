@@ -86,6 +86,8 @@
   [faults]
   (every? fault-names faults))
 
+(declare impaired quorum-possible?)
+
 ;; Partitions
 
 (defn one-way-grudge
