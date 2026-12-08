@@ -38,9 +38,13 @@ on:
         type: string
         default: ""
       image:
-        description: "The turboreld image to take the binaries from"
+        description: "The turboreld image to take the binaries from, or build:<commit> to build turborel/turborel at that commit by its Dockerfile"
         type: string
         default: ghcr.io/turborel/turborel:nightly
+      repeat:
+        description: "Copies of each test the inputs above name, each a job of its own (not for nightly or release)"
+        type: number
+        default: 1
       driver_ref:
         description: "The turborel-java commit, branch or tag to build the JDBC driver from"
         type: string
@@ -73,7 +77,7 @@ jobs:
   build:
     name: "Setup: build the JDBC driver, pull the server image, compile the suite"
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
@@ -92,6 +96,7 @@ jobs:
           NODES: ${{ inputs.nodes }}
           CONCURRENCY: ${{ inputs.concurrency }}
           EXTRA: ${{ inputs.extra }}
+          REPEAT: ${{ inputs.repeat || 1 }}
         run: |
           case "$EVENT" in
             schedule) matrix=$(jq -c . turborel/ci/nightly.json) ;;
@@ -121,6 +126,10 @@ jobs:
                     {id: ($w + "-" + $i + "-" + ($n | gsub("[^a-z0-9-]"; "-"))),
                      workload: $w, isolation: $i, nemesis: $n, time_limit: $t,
                      nodes: $nodes, concurrency: $c, extra: $e}]')
+                if [ "$REPEAT" -gt 1 ]; then
+                  matrix=$(jq -c --argjson r "$REPEAT" \
+                    '[.[] as $t | range(1; $r + 1) as $k | $t + {id: ($t.id + "-r" + ($k | tostring))}]' <<< "$matrix")
+                fi
               fi ;;
           esac
           # Each test's name says, in plain words, what it checks, at which
@@ -164,9 +173,29 @@ jobs:
           ./gradlew jar --no-configuration-cache
           "-Dorg.gradle.java.installations.paths=${{ steps.jdk17.outputs.path }},${{ steps.jdk21.outputs.path }}"
 
+      - name: turborel at a commit, built by its Dockerfile
+        if: startsWith(env.IMAGE, 'build:')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: turborel/turborel
+          ref: main
+          fetch-depth: 0
+          path: turborel-core
+          persist-credentials: false
       - name: turboreld and turborel, taken from the image
         run: |
-          docker pull "$IMAGE"
+          if [ "${IMAGE#build:}" != "$IMAGE" ]; then
+            # The image is built here from the commit named, as core's own
+            # image workflow builds it, and labelled with the commit.
+            sha="${IMAGE#build:}"
+            git -C turborel-core checkout -q "$sha"
+            sha=$(git -C turborel-core rev-parse HEAD)
+            docker build -t "turborel-built:$sha" \
+              --label "org.opencontainers.image.revision=$sha" turborel-core
+            IMAGE="turborel-built:$sha"
+          else
+            docker pull "$IMAGE"
+          fi
           mkdir -p dist
           id=$(docker create "$IMAGE")
           docker cp "$id:/usr/local/bin/turboreld" dist/turboreld
@@ -175,7 +204,7 @@ jobs:
           cp turborel-java/build/libs/turborel-jdbc-0.0.0.jar dist/
           {
             echo "image: $IMAGE"
-            echo "image digest: $(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+            echo "image digest: $(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE" 2>/dev/null || echo built here)"
             echo "image revision: $(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")"
             echo "turboreld: $(dist/turboreld --version)"
             echo "turborel-java: $(git -C turborel-java rev-parse HEAD) ($DRIVER_REF)"

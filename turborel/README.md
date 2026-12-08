@@ -50,8 +50,10 @@ gh workflow run turborel.yml -R turborel/jepsen --ref main \
 The inputs are `workload` (a name, `all`, `nightly` or `release`), `nemesis`,
 `isolation` (a level or `all`), `time_limit`, `nodes` (1, 3, 5, 7 or 9),
 `concurrency`, `extra` (further options), `image` (by default the nightly
-image) and `driver_ref`. `nightly` and `release` ignore every input but
-`image` and `driver_ref`. Pushes here run [ci/push.json](ci/push.json), and
+image, or `build:<commit>` to build Turborel at that commit by its
+Dockerfile), `repeat` (copies of each test, each a job of its own) and
+`driver_ref`. `nightly` and `release` ignore every input but `image` and
+`driver_ref`. Pushes here run [ci/push.json](ci/push.json), and
 the nightly schedule [ci/nightly.json](ci/nightly.json).
 
 ### On your own machine
