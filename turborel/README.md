@@ -19,7 +19,8 @@ and are faults of the server not yet filed. Once the cap is raised, the
 primary opens its database again and serves, but the group takes no change
 for the rest of the run, and in the `kill-all` run one member's replication
 journal no longer opens after a kill. The issues filed before, #135, #138,
-#139 and #140, are closed, and their seeds pass on this image.
+#139 and #140, are closed. Their tests pass on this image, and so do the
+failing seeds of #139 and #140, three times each.
 
 ## Quickstart
 
