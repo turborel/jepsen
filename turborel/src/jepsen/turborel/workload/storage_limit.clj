@@ -46,8 +46,9 @@
   "Raises the limit to bytes on every node as the operator does: in each
   node's configuration file, which SIGHUP makes it read again, so a node
   that cannot open for want of room takes it with no session
-  (doc/operator/03-databases.md), and by SET DATABASE on the node, for one
-  that serves. Returns each node's outcome: :ok once either took it."
+  (doc/operator/03-databases.md), and, unless --no-raise-set, by SET
+  DATABASE on the node, for one that serves. Returns each node's outcome:
+  :ok once either took it."
   [test bytes]
   (into (sorted-map)
         (for [node (:nodes test)]
@@ -58,12 +59,14 @@
                                              (db/signal! "HUP"))
                                        :ok))
                          (catch Exception e (.getMessage e)))
-                sql (try (let [^java.sql.Connection c (tc/open! test (tc/node-url test node))]
+                sql (if (false? (:raise-set test))
+                      :not-asked
+                      (try (let [^java.sql.Connection c (tc/open! test (tc/node-url test node))]
                            (try (.setAutoCommit c true)
                                 (tc/ddl! c (str "SET DATABASE " (:storage-limit-setting test) " = " bytes))
                                 :ok
                                 (finally (tc/close! c))))
-                         (catch Exception e (tc/error-of :raise e)))]
+                         (catch Exception e (tc/error-of :raise e))))]
             [node (if (or (= :ok sql) (= :ok (get hup node))) :ok {:sql sql, :sighup hup})]))))
 
 (defn du

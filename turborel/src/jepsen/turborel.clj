@@ -390,6 +390,9 @@
     :default (* 256 1024 1024)
     :parse-fn parse-long]
 
+   [nil "--[no-]raise-set" "storage-limit: besides each node's configuration file and SIGHUP, raise the cap by SET DATABASE on each node too. --no-raise-set raises it by the file and SIGHUP alone."
+    :default true]
+
    [nil "--switchover-sql SQL" "The switchover fault's statement, run on the primary, {member} the named member's number."
     :default "ALTER DATABASE REPLICATION PRIMARY TO {member}"]
 

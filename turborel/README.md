@@ -128,7 +128,9 @@ A level's model is strict serializable for SERIALIZABLE, snapshot isolation
 for REPEATABLE READ and read committed for READ COMMITTED. Stronger models
 are checked too and kept as information, never failing the test. `spread`,
 `read-only`, `storage-limit` and `databases` name the setting they need,
-and a server without it makes the test valid and marked skipped.
+and a server without it makes the test valid and marked skipped. `storage-limit` raises the cap at the end by each node's configuration
+file and SIGHUP, and by SET DATABASE on each node unless `--no-raise-set`
+is given.
 
 ## Faults
 
