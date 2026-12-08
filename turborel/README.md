@@ -174,7 +174,8 @@ is given.
 `switchover` and runs against a server without the statement or setting
 skips it.
 
-No fault by design leaves fewer writable members than a quorum. A disk fill
+No fault by design leaves fewer writable members than a quorum. A member just added counts as writable only once it says it is a backup
+or primary, as until then it holds no state to vote with. A disk fill
 takes only members that leave one, and while a disk is full a kill, pause or
 partition does too, or is skipped. `readdress` moves one member 60 s into
 every test with it, besides those the random mix draws. It starts every

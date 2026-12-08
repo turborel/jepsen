@@ -946,6 +946,7 @@
         exited  (set (keep (fn [[n up]] (when-not up n))
                            (c/on-nodes test ms (fn [_ _] (db/running?)))))
         _       (swap! (:state db) assoc-in [:impaired :down] exited)
+        _       (refresh-joining! test db)
         ; With no writable quorum, as pauses, a partition, full disks or a
         ; member change in doubt leave none, those are healed first, so
         ; the move tests a member rejoining a group that can take it.
@@ -1170,15 +1171,17 @@
 (defn quorum-possible?
   "Can members still form a writable quorum, given st: a map of :disk, the
   nodes whose disk a fault filled; :down and :paused; :grudge, the
-  partition in force (a node to the nodes it drops); and :in-doubt, nodes
+  partition in force (a node to the nodes it drops); :in-doubt, nodes
   whose membership a member change left unknown, counted as members that
-  cannot be relied on to write? A quorum is a majority of the members and
-  those in doubt, linked to one another, none of them impaired."
+  cannot be relied on to write; and :joining, members added that have not
+  yet said they are a backup or primary, which hold no state to vote with
+  until they fetch it? A quorum is a majority of the members and those in
+  doubt, linked to one another, none of them impaired."
   [st members]
   (let [all     (distinct (concat members (:in-doubt st)))
         q       (inc (quot (count all) 2))
         bad     (into (set (:in-doubt st))
-                      (concat (:disk st) (:down st) (:paused st)))
+                      (concat (:disk st) (:down st) (:paused st) (:joining st)))
         ok      (remove bad members)
         g       (:grudge st)
         linked? (fn [a b] (not (or (contains? (get g a) b) (contains? (get g b) a))))
@@ -1206,10 +1209,18 @@
                  [[] st]
                  targets)))
 
+(defn refresh-joining!
+  "Takes out of the members joining those that now say they are a backup
+  or primary."
+  [test db]
+  (when-let [js (seq (:joining (:impaired @(:state db))))]
+    (let [joined (set (filter #(#{"BACKUP" "PRIMARY"} (:role (db/node-role test %))) js))]
+      (swap! (:state db) update-in [:impaired :joining] #(apply disj (set %) joined)))))
+
 (defn impaired
   "The impairment state the guard keeps, in db's state."
   [db]
-  (merge {:disk #{}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}}
+  (merge {:disk #{}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}, :joining #{}}
          (:impaired @(:state db))))
 
 (defn note!
@@ -1219,7 +1230,7 @@
         hit (fn [ks] (when (map? v) (set (keep (fn [[n r]] (when (ks r) n)) v))))]
     (swap! (:state db) update :impaired
            (fn [st]
-             (let [st (merge {:disk #{}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}} st)]
+             (let [st (merge {:disk #{}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}, :joining #{}} st)]
                (case (:f op)
                  :fill-disk          (update st :disk into (when (map? v) (keys v)))
                  :fill-disk-majority (update st :disk into (when (map? v) (keys v)))
@@ -1234,9 +1245,12 @@
                                                              :else (:grudge st)))
                  :stop-partition     (assoc st :grudge nil)
                  (:remove-member :add-member)
-                 (if (and (map? v) (:error v))
-                   (update st :in-doubt conj (or (:removed v) (:added v)))
-                   (update st :in-doubt disj (or (:removed v) (:added v))))
+                 (let [n (or (:removed v) (:added v))]
+                   (cond (and (map? v) (:error v)) (update st :in-doubt conj n)
+                         (and (map? v) (:added v))  (-> st (update :in-doubt disj n)
+                                                        (update :joining conj n))
+                         :else                       (-> st (update :in-doubt disj n)
+                                                         (update :joining disj n))))
                  st))))))
 
 (defn file-fault-skip
@@ -1271,7 +1285,8 @@
       (setup! [this test] (n/setup! nem test) this)
 
       (invoke! [_ test op]
-        (let [st  (impaired db)
+        (let [_   (refresh-joining! test db)
+              st  (impaired db)
               ms  (members)
               op' (case (:f op)
                     :fill-disk

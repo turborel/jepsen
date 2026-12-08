@@ -218,3 +218,11 @@
                 (fn [_ op] (-> op (assoc :type :ok) (update :time + 30000000000))))]
       (is (= [:x :x :readdress :x :x :x]
              (map :f (filter #(= :info (:type %)) ops)))))))
+
+(deftest quorum-joining-test
+  (let [ms ["n3" "n4" "n5" "n2"]
+        st {:disk #{}, :down #{}, :paused #{"n3"}, :grudge nil, :in-doubt #{}, :joining #{}}]
+    (testing "three of four members writable is a quorum"
+      (is (nemesis/quorum-possible? st ms)))
+    (testing "not when one of them was just added and has not joined"
+      (is (not (nemesis/quorum-possible? (assoc st :joining #{"n2"}) ms))))))
