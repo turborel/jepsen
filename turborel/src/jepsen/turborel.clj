@@ -133,6 +133,45 @@
         (spit (store/path! test "clock-check.edn") (pr-str r))
         r))))
 
+(defn last-start-failure
+  "Of the lines of a node's stdout.log, the line telling why turboreld
+  could not open at the last start, or nil if that start did not fail so."
+  [lines]
+  (let [after (->> lines
+                   (reverse)
+                   (take-while #(not (str/includes? % "Jepsen starting")))
+                   (reverse))]
+    (first (filter #(str/includes? % "cannot open") after))))
+
+(defn opens-checker
+  "Every node opens at the last start, its directory refused by no opening,
+  but a node whose files a file fault damaged on purpose, which an open
+  rightly refuses. Read from each node's stdout.log in the store."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [damaged (->> history
+                         (filter #(and (= :nemesis (:process %))
+                                       (#{:bitflip :truncate :tear-write} (:f %))
+                                       (map? (:value %))))
+                         (mapcat (fn [op] (if (= :tear-write (:f op))
+                                            [(:node (:value op))]
+                                            (keys (:value op)))))
+                         set)
+            refused (into (sorted-map)
+                          (keep (fn [node]
+                                  (let [f (store/path test node "stdout.log")]
+                                    (when (.exists ^java.io.File f)
+                                      (when-let [why (last-start-failure
+                                                       (str/split-lines (slurp f)))]
+                                        [node why]))))
+                                (:nodes test)))
+            excused (select-keys refused damaged)
+            bad     (apply dissoc refused (keys excused))]
+        {:valid?          (empty? bad)
+         :refused         bad
+         :refused-damaged excused}))))
+
 (defn torn-write-checker
   "Whether the torn write happened: the nemesis's :tear-write saw the torn
   write crash lazyfs. Unknown if it never did, as the run then tested nothing
@@ -241,7 +280,8 @@
                                   :exceptions (checker/unhandled-exceptions)
                                   :panics     (checker/log-file-pattern
                                                 #"panicked at|RUST_BACKTRACE"
-                                                "stdout.log")}
+                                                "stdout.log")
+                                  :opens      (opens-checker)}
                            (seq faults)
                            (assoc :faults (nemesis/faults-checker))
 

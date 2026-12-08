@@ -183,7 +183,9 @@ minutes unless the history shows it cut off from a majority, partitioned
 from the primary, its disk full or its files corrupted. A run with no move
 made fails. A file fault that finds no file is skipped as `:removed` or
 `:rebuilding`, and the `faults` check counts every fault performed and
-skipped.
+skipped. The `opens` check fails a run in which a node's last start could not
+open its directory, unless a file fault damaged that node's files on
+purpose.
 
 ## The release matrix
 
