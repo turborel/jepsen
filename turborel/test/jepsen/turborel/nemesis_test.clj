@@ -1,5 +1,7 @@
 (ns jepsen.turborel.nemesis-test
   (:require [clojure.test :refer [deftest is testing]]
+            [jepsen.generator :as gen]
+            [jepsen.generator.test :as gt]
             [jepsen [checker :as checker]
                     [history :as h]]
             [jepsen.turborel [db :as db]
@@ -206,3 +208,13 @@
                           [:skipped :node]))))
     (testing "any other failure is not a skip"
       (is (nil? (nemesis/file-fault-skip members (e "n3" "Permission denied")))))))
+
+(deftest at-time-test
+  (testing "the due op goes before the mix's next op once the nemesis is free"
+    (let [ops (gt/simulate
+                (gen/nemesis
+                  (nemesis/at-time (gen/limit 5 (gen/repeat {:type :info, :f :x}))
+                                   60 {:type :info, :f :readdress}))
+                (fn [_ op] (-> op (assoc :type :ok) (update :time + 30000000000))))]
+      (is (= [:x :x :readdress :x :x :x]
+             (map :f (filter #(= :info (:type %)) ops)))))))

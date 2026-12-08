@@ -994,15 +994,28 @@
                             :last-heard-by-primary @heard
                             :rejoined-ms joined}))))))
 
+(defrecord Preempt [due due-op gen]
+  gen/Generator
+  (op [this test ctx]
+    (if (and due-op (<= due (:time ctx)))
+      ; Due: due-op goes before anything gen has, as soon as the process
+      ; that takes it is free. With gen/any it tied with gen's ops and lost
+      ; at random, so a test could end without it.
+      (let [[o _] (gen/op due-op test ctx)]
+        (if (= :pending o)
+          [:pending this]
+          [o (Preempt. due nil gen)]))
+      (if-let [[o gen'] (gen/op gen test ctx)]
+        [o (Preempt. due due-op gen')]
+        (when due-op [:pending this]))))
+  (update [this test ctx event]
+    (Preempt. due due-op (gen/update gen test ctx event))))
+
 (defn at-time
-  "A generator of op once, no earlier than secs into the test."
-  [secs op]
-  (reify gen/Generator
-    (op [this test ctx]
-      (if (< (:time ctx) (util/secs->nanos secs))
-        [:pending this]
-        (gen/op op test ctx)))
-    (update [this test ctx event] this)))
+  "gen, with op given once secs into the test, before anything gen has
+  then."
+  [gen secs op]
+  (Preempt. (util/secs->nanos secs) op gen))
 
 (def readdress-at
   "Seconds into a test with the readdress fault at which one move is made
@@ -1394,7 +1407,7 @@
     (-> pkg
         (update :nemesis guard db faults)
         (cond-> (:readdress faults)
-          (update :generator gen/any (at-time readdress-at {:type :info, :f :readdress})))
+          (update :generator at-time readdress-at {:type :info, :f :readdress}))
         (update :final-generator
                 (fn [fg] (concat (if (sequential? fg) fg [fg])
                                  [(final-start db)]))))))
