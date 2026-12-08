@@ -86,7 +86,7 @@
   [faults]
   (every? fault-names faults))
 
-(declare impaired quorum-possible?)
+(declare impaired quorum-possible? refresh-joining!)
 
 ;; Partitions
 
