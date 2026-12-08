@@ -272,7 +272,13 @@ jobs:
           ssh-keygen -q -t rsa -b 4096 -m PEM -N "" -f "$HOME/.ssh/jepsen"
           export JEPSEN_AUTHORIZED_KEYS="$HOME/.ssh/jepsen.pub"
           names=$(seq -f 'n%g' 1 "$NODES" | tr '\n' ' ')
-          docker compose -f turborel/docker/compose.yml build
+          # The node image's build is made up to three times, as the
+          # builder's connection now and then ends mid-build (EOF).
+          for i in 1 2 3; do
+            docker compose -f turborel/docker/compose.yml build && break
+            [ "$i" = 3 ] && exit 1
+            sleep 10
+          done
           docker compose -f turborel/docker/compose.yml up -d $names
           for n in $names; do
             ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$n")
@@ -354,14 +360,26 @@ jobs:
           # all, which an artifact's paths may not hold: the store goes up
           # as one archive.
           tar -czf store.tar.gz store
+      # An upload the artifact service times out is made once more, so a
+      # test whose history is valid fails no job for it.
       - name: The store, uploaded
         if: always()
         id: upload
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: store-${{ matrix.id }}
           path: turborel/store.tar.gz
           retention-days: 30
+      - name: The store, uploaded again
+        if: always() && steps.upload.outcome == 'failure'
+        id: upload-again
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-${{ matrix.id }}
+          path: turborel/store.tar.gz
+          retention-days: 30
+          overwrite: true
 
       - name: The verdict
         if: always()
@@ -374,7 +392,7 @@ jobs:
           NEMESIS: ${{ matrix.nemesis }}
           ISOLATION: ${{ matrix.isolation }}
           CODE: ${{ steps.run.outputs.exit }}
-          STORE_URL: ${{ steps.upload.outputs.artifact-url }}
+          STORE_URL: ${{ steps.upload.outputs.artifact-url || steps.upload-again.outputs.artifact-url }}
         run: |
           verdict_file=$(find store -name verdict.json | head -1)
           [ -n "$verdict_file" ] || verdict_file=/dev/null
@@ -419,11 +437,21 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: The verdict, uploaded
         if: always()
+        id: upload-verdict
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: summary-${{ matrix.id }}
           path: turborel/summary-${{ matrix.id }}.json
           retention-days: 30
+      - name: The verdict, uploaded again
+        if: always() && steps.upload-verdict.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: summary-${{ matrix.id }}
+          path: turborel/summary-${{ matrix.id }}.json
+          retention-days: 30
+          overwrite: true
       - name: Fail unless the history is valid
         if: always()
         env:
