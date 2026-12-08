@@ -12,18 +12,14 @@ The latest release run, 111 tests three times.
 
 | Core commit | Image tag | Suite commit | Passed | Date | Runs |
 |---|---|---|---|---|---|
-| 2e7baa7d3 | `sha-2e7baa7d342f71525b87b7acafcd3cd79bd5e649` | b1e70036 | 332 / 333 | 2026-12-06 | [1](https://github.com/turborel/jepsen/actions/runs/47711928326), [2](https://github.com/turborel/jepsen/actions/runs/47711944605), [3](https://github.com/turborel/jepsen/actions/runs/47711959441) |
+| c361187de | `sha-c361187de7c95cf70cc3c0dcfac5a8509cf1a713` | aab28f1a | 331 / 333 | 2026-12-08 | [1](https://github.com/turborel/jepsen/actions/runs/48098071493), [2](https://github.com/turborel/jepsen/actions/runs/48098097955), [3](https://github.com/turborel/jepsen/actions/runs/48098124809) |
 
-Its one failure, `users-ser-kill-600s`, is #140.
-
-Open Turborel issues the release runs' failures map to.
-
-| Issue | What the suite sees |
-|---|---|
-| [#135](https://github.com/turborel/turborel/issues/135) | A backup reopened after a crash that loses unsynced writes lists fewer users than it listed before (`users-ser-lazyfs`, `:forgotten`). |
-| [#138](https://github.com/turborel/turborel/issues/138) | Under a ring partition no view forms though a member reaches a majority, so a moved member never rejoins (`g2-ser-all`, `readdress`). |
-| [#139](https://github.com/turborel/turborel/issues/139) | A member made anew refuses the test's user with 28000 until its group's state is installed (`storage-limit-ser-kill`, `:unclean`). |
-| [#140](https://github.com/turborel/turborel/issues/140) | A member killed as primary comes back without a user it made, which the others hold, and lacks it to the end, as primary too (`users-ser-kill-600s`, `:forgotten`, `:missing-at-end`). |
+Both failures are of `storage-limit`, under `depose` and under `kill-all`,
+and are faults of the server not yet filed. Once the cap is raised, the
+primary opens its database again and serves, but the group takes no change
+for the rest of the run, and in the `kill-all` run one member's replication
+journal no longer opens after a kill. The issues filed before, #135, #138,
+#139 and #140, are closed, and their seeds pass on this image.
 
 ## Quickstart
 
