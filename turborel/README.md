@@ -12,15 +12,13 @@ The latest release run, 111 tests three times.
 
 | Core commit | Image tag | Suite commit | Passed | Date | Runs |
 |---|---|---|---|---|---|
-| c361187de | `sha-c361187de7c95cf70cc3c0dcfac5a8509cf1a713` | aab28f1a | 331 / 333 | 2026-12-08 | [1](https://github.com/turborel/jepsen/actions/runs/48098071493), [2](https://github.com/turborel/jepsen/actions/runs/48098097955), [3](https://github.com/turborel/jepsen/actions/runs/48098124809) |
+| cbbcf3ad3 | built from `cbbcf3ad375d35262bff6ff016e52d92d2513b4c` | 3da1c428 | 332 / 333 | 2026-12-08 | [1](https://github.com/turborel/jepsen/actions/runs/48182080443), [2](https://github.com/turborel/jepsen/actions/runs/48182098489), [3](https://github.com/turborel/jepsen/actions/runs/48182114413) |
 
-Both failures are of `storage-limit`, under `depose` and under `kill-all`,
-and are faults of the server not yet filed. Once the cap is raised, the
-primary opens its database again and serves, but the group takes no change
-for the rest of the run, and in the `kill-all` run one member's replication
-journal no longer opens after a kill. The issues filed before, #135, #138,
-#139 and #140, are closed. Their tests pass on this image, and so do the
-failing seeds of #139 and #140, three times each.
+Its one failure is `register-rr-standard`, whose `opens` check found a
+member killed just after a checkpoint that never opened again
+(TB916, `data.shadow1` left empty). Its histories were linearizable. It is
+a fault of the server, not yet filed. The failing seeds of #139 and #140
+passed three times each on this build.
 
 ## Quickstart
 
