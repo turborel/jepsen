@@ -1,7 +1,11 @@
 # The Jepsen tests of Turborel (turborel/). Each test job brings up DB nodes
 # as containers on the runner, which is the control node, runs one workload
-# under one set of faults, uploads its store, and fails if the checker finds
-# the history invalid or cannot tell. See turborel/README.md.
+# under one set of faults, and fails if the checker finds the history
+# invalid or cannot tell. A test whose history is not valid uploads its
+# store. See turborel/README.md.
+#
+# Jobs hand files to each other through the Actions cache, not artifacts,
+# and a passing test keeps nothing, so a run needs no artifact storage.
 name: turborel
 
 on:
@@ -243,11 +247,12 @@ jobs:
           lein check
           lein test
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # The programs go to the test jobs through the cache, under a key of
+      # this run alone.
+      - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          name: dist
           path: dist/
-          retention-days: 7
+          key: dist-${{ github.run_id }}
 
   test:
     name: ${{ matrix.name }}
@@ -267,10 +272,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          name: dist
-          path: dist
+          path: dist/
+          key: dist-${{ github.run_id }}
+          fail-on-cache-miss: true
       - name: Leiningen, gnuplot and Graphviz
         run: |
           sudo apt-get update -q
@@ -393,27 +399,6 @@ jobs:
           # all, which an artifact's paths may not hold: the store goes up
           # as one archive.
           tar -czf store.tar.gz store
-      # An upload the artifact service times out is made once more, so a
-      # test whose history is valid fails no job for it.
-      - name: The store, uploaded
-        if: always()
-        id: upload
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: store-${{ matrix.id }}
-          path: turborel/store.tar.gz
-          retention-days: 30
-      - name: The store, uploaded again
-        if: always() && steps.upload.outcome == 'failure'
-        id: upload-again
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: store-${{ matrix.id }}
-          path: turborel/store.tar.gz
-          retention-days: 30
-          overwrite: true
-
       - name: The verdict
         if: always()
         id: results
@@ -425,7 +410,6 @@ jobs:
           NEMESIS: ${{ matrix.nemesis }}
           ISOLATION: ${{ matrix.isolation }}
           CODE: ${{ steps.run.outputs.exit }}
-          STORE_URL: ${{ steps.upload.outputs.artifact-url || steps.upload-again.outputs.artifact-url }}
         run: |
           verdict_file=$(find store -name verdict.json | head -1)
           [ -n "$verdict_file" ] || verdict_file=/dev/null
@@ -442,12 +426,11 @@ jobs:
           fi
           jq -n --arg id "$ID" --arg name "$NAME" --arg w "$WORKLOAD" --arg n "$NEMESIS" \
             --arg i "$ISOLATION" --arg v "$verdict" --arg s "$seed" --arg why "$why" \
-            --arg store "$STORE_URL" \
             --slurpfile l ci/labels.json --slurpfile r "$verdict_file" '
             ($r[0] // {}) as $r | $l[0].anomalies as $a |
             def plain: map($a[.] // .) | unique;
             {id: $id, name: $name, workload: $w, isolation: $i, nemesis: $n,
-             verdict: $v, seed: $s, store: $store,
+             verdict: $v, seed: $s,
              why: (if $v == "unknown" then ([$r.unknown[]?.check] | join(", "))
                    else $why end),
              anomalies: ([$r.failed[]?.found[]] | plain | join("; ")),
@@ -455,36 +438,48 @@ jobs:
              expected: ([$r.expected[]?.found[]] | plain | join("; "))}' > "summary-$ID.json"
           cat "summary-$ID.json"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          # The summary job reads each verdict back from this annotation.
+          printf '::notice title=Verdict::%s\n' "$(jq -c . "summary-$ID.json" | sed 's/%/%25/g')"
           {
             echo "### $NAME: $verdict"
             echo
             jq -r '"- Anomalies: \(if .anomalies == "" then "none" else .anomalies end)",
                    "- Broken checks: \(if .failed == [] then "none" else (.failed | join(", ")) end)",
                    "- Allowed at this level, and found: \(if .expected == "" then "none" else .expected end)",
-                   "- Seed: `\(.seed)` (replay with `--seed \(.seed)`)",
-                   "- [Store](\(.store)) (`store-\(.id)`)"' "summary-$ID.json"
+                   "- Seed: `\(.seed)` (replay with `--seed \(.seed)`)"' "summary-$ID.json"
             echo
             echo '```'
             cat ../dist/versions.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: The verdict, uploaded
-        if: always()
-        id: upload-verdict
+      # Only a test whose history is not valid keeps its store, as the
+      # artifact store-ID. An upload the artifact service refuses fails no
+      # job, as the verdict above stands without it.
+      - name: The store, uploaded
+        if: always() && steps.results.outputs.verdict != 'valid'
+        id: upload
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: summary-${{ matrix.id }}
-          path: turborel/summary-${{ matrix.id }}.json
+          name: store-${{ matrix.id }}
+          path: turborel/store.tar.gz
           retention-days: 30
-      - name: The verdict, uploaded again
-        if: always() && steps.upload-verdict.outcome == 'failure'
+      - name: The store, uploaded again
+        if: always() && steps.upload.outcome == 'failure'
+        id: upload-again
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: summary-${{ matrix.id }}
-          path: turborel/summary-${{ matrix.id }}.json
+          name: store-${{ matrix.id }}
+          path: turborel/store.tar.gz
           retention-days: 30
           overwrite: true
+      - name: The store's link
+        if: always() && (steps.upload.outputs.artifact-url || steps.upload-again.outputs.artifact-url)
+        env:
+          STORE_URL: ${{ steps.upload.outputs.artifact-url || steps.upload-again.outputs.artifact-url }}
+          ID: ${{ matrix.id }}
+        run: echo "- [Store]($STORE_URL) (\`store-$ID\`)" >> "$GITHUB_STEP_SUMMARY"
       - name: Fail unless the history is valid
         if: always()
         env:
@@ -498,18 +493,22 @@ jobs:
     runs-on: ${{ vars.RUNNERS == 'testpilot' && !github.event.pull_request.head.repo.fork && fromJSON('["self-hosted", "linux", "x64"]') || 'ubuntu-24.04' }}
     permissions:
       actions: read
+      checks: read
     steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: summary-*
-          merge-multiple: true
-          path: summaries
+      # Each test job's verdict is the annotation titled Verdict on its
+      # check run.
       - name: The table
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-            --jq '.jobs[] | {name, url: .html_url}' | jq -s . > jobs.json
+            --jq '.jobs[] | {name, url: .html_url, check: (.check_run_url | split("/") | last)}' | jq -s . > jobs.json
+          mkdir -p summaries
+          for check in $(jq -r '.[].check' jobs.json); do
+            gh api "repos/$GITHUB_REPOSITORY/check-runs/$check/annotations" \
+              --jq '.[] | select(.title == "Verdict") | .message' > "summaries/$check.json"
+            [ -s "summaries/$check.json" ] || rm "summaries/$check.json"
+          done
           {
             echo "## Turborel Jepsen results"
             echo
@@ -518,9 +517,9 @@ jobs:
             jq -r -s --slurpfile jobs jobs.json '
               sort_by(.name)[] |
               . as $t | ($jobs[0] | map(select(.name == $t.name)) | first | .url) as $job |
-              "| \(.name) | \(.verdict)\(if .why != "" then ": " + .why else "" end) | \(if .anomalies == "" then "" else .anomalies end) | \(.expected) | [job](\($job // "")) · [store](\(.store)) |"' summaries/*.json
+              "| \(.name) | \(.verdict)\(if .why != "" then ": " + .why else "" end) | \(if .anomalies == "" then "" else .anomalies end) | \(.expected) | [job](\($job // "")) |"' summaries/*.json
             echo
             echo "**valid**: every check of the history passed. **invalid**: a check found a history the guarantee forbids; the anomaly is named. **unknown**: a check could not decide, as when too few operations succeeded; the check is named. **crashed**: the test itself failed, its first error shown. \"Allowed at this level\" lists what a weaker isolation level permits and the run found: expected, and not counted against it."
             echo
-            echo "Seeds, versions and each test's details are in its job's summary. The store of a test is the artifact \`store-<id>\`, \`store.tar.gz\`."
+            echo "Seeds, versions and each test's details are in its job's summary. A test whose history is not valid keeps its store as the artifact \`store-<id>\`, \`store.tar.gz\`, linked from its job's summary."
           } >> "$GITHUB_STEP_SUMMARY"

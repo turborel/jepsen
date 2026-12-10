@@ -207,8 +207,9 @@ lands in Turborel, and the Status section above names the issue it maps to.
 - `elle-<model>/` holds Elle's anomalies, each with its cycle explained.
 - Each node's directory holds turboreld's log, its configuration and a
   listing of its data directory, and `clock-check.edn` the measured clocks.
-- In Actions the store is the artifact `store-<test>`, the verdict
-  `summary-<test>`, and the run's summary tabulates every test.
+- In Actions a test whose history is not valid keeps its store as the
+  artifact `store-<test>`. Each test's verdict is an annotation on its job,
+  and the run's summary tabulates every test.
 
 An operation is `:fail` only if it certainly had no effect. It failed
 before its COMMIT was sent, or its COMMIT was refused with class 40, TB911,
