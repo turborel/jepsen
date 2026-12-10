@@ -73,10 +73,14 @@ env:
   LEIN_SCRIPT_SHA256: f83e3de252cb09d301f18f1912acffa807b54c1c9a96772ae63847a946032bd4
   LEIN_JAR_SHA256: 7d31ae23ae769e927438b0cd55d15a93e7dabab09fd4fc15877979161e108774
 
+# The repository variable RUNNERS chooses who runs the jobs. Set to
+# testpilot, the setup and the tests run in testpilot's virtual machines,
+# since both use Docker and sudo, and the summary in one of its containers.
+# Otherwise they run on GitHub's runners.
 jobs:
   build:
     name: "Setup: build the JDBC driver, pull the server image, compile the suite"
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNERS == 'testpilot' && !github.event.pull_request.head.repo.fork && fromJSON('["self-hosted", "vm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -248,7 +252,7 @@ jobs:
   test:
     name: ${{ matrix.name }}
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNERS == 'testpilot' && !github.event.pull_request.head.repo.fork && fromJSON('["self-hosted", "vm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -491,7 +495,7 @@ jobs:
     name: "Summary: every test's verdict"
     needs: test
     if: always() && needs.test.result != 'skipped'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNERS == 'testpilot' && !github.event.pull_request.head.repo.fork && fromJSON('["self-hosted", "linux", "x64"]') || 'ubuntu-24.04' }}
     permissions:
       actions: read
     steps:
