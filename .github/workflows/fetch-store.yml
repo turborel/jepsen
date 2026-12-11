@@ -1,7 +1,7 @@
 name: fetch-store
 on:
   push:
-    branches: [fetch-store, fetch-store2]
+    branches: [fetch-store3]
 permissions:
   contents: read
 jobs:
@@ -9,7 +9,7 @@ jobs:
     runs-on: [self-hosted, linux, x64]
     strategy:
       matrix:
-        r: [r2, r3]
+        r: [r3]
     steps:
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -19,5 +19,5 @@ jobs:
       - run: |
           mkdir x; tar -xzf turborel/store.tar.gz -C x
           cd x/store
-          find . \( -name turboreld.log -o -name stdout.log -o -name turboreld.toml -o -name results.edn -o -name jepsen-run.log \) -print0 | tar --null -cJf /tmp/l.tar.xz -T -
+          find . \( -name data-listing.txt -o -name lazyfs.log -o -name turboreld.log -o -name stdout.log -o -name turboreld.toml -o -name results.edn -o -name jepsen-run.log \) -print0 | tar --null -cJf /tmp/l.tar.xz -T -
           ls -l /tmp/l.tar.xz; echo B64BEGIN; base64 -w 4000 /tmp/l.tar.xz; echo B64END
