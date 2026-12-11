@@ -157,6 +157,9 @@
                          (mapcat (fn [op] (if (= :tear-write (:f op))
                                             [(:node (:value op))]
                                             (keys (:value op)))))
+                         ;; A fault's value may hold keyword keys beside the
+                         ;; nodes it names, which no node's name matches.
+                         (filter string?)
                          set)
             refused (into (sorted-map)
                           (keep (fn [node]
