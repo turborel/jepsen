@@ -173,6 +173,12 @@
                  (assoc st :disk #{"n5"}
                         :grudge {"n1" #{"n3" "n4"}, "n2" #{"n3" "n4"}, "n3" #{"n1" "n2"}, "n4" #{"n1" "n2"}})
                  ms))))
+    (testing "members linked only through others are no quorum, as no primary hears each"
+      (is (not (nemesis/quorum-possible?
+                 (assoc st :grudge {"n1" #{"n2" "n3" "n5"}, "n2" #{"n1" "n3" "n4" "n5"},
+                                    "n4" #{"n2" "n5"}, "n5" #{"n1" "n2" "n4"}})
+                 ms)))
+      (is (nemesis/quorum-possible? (assoc st :grudge {"n1" #{"n2"}, "n2" #{"n1"}}) ms)))
     (testing "a member in doubt counts toward the quorum and cannot be relied on"
       (is (not (nemesis/quorum-possible? (assoc st :disk #{"n2"} :in-doubt #{"n4"})
                                          ["n1" "n2" "n3"]))))))
@@ -191,9 +197,9 @@
       (is (= {"n1" #{"n2" "n3" "n5"}, "n2" #{"n1" "n3" "n4"}, "n3" #{"n1" "n2" "n4"},
               "n4" #{"n2" "n3" "n5"}, "n5" #{"n1" "n4"}}
              both)))
-    (testing "so two that each leave a majority linked can leave none between them"
-      (is (can? one))
-      (is (can? other))
+    (testing "a ring leaves its members linked in a chain, no quorum each hears directly"
+      (is (not (can? one)))
+      (is (not (can? other)))
       (is (not (can? both))))
     (testing "healing the network ends both"
       (is (nil? (nemesis/grudge-after both {:f :stop-partition, :value :network-healed})))

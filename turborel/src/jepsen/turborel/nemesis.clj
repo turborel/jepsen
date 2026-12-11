@@ -969,7 +969,10 @@
         ; With no writable quorum, as pauses, a partition, full disks or a
         ; member change in doubt leave none, those are healed first, so
         ; the move tests a member rejoining a group that can take it.
-        healed  (when-not (quorum-possible? (impaired db) (keys (:members @(:state db))))
+        ; The member moved is killed for the move, so the quorum must be
+        ; one without it.
+        moving  #(update % :down (fnil conj #{}) node)
+        healed  (when-not (quorum-possible? (moving (impaired db)) (keys (:members @(:state db))))
                   (c/on-nodes test (fn [_ _] (db/signal! "CONT")))
                   (net/heal! (:net test) test)
                   (c/on-nodes test (fn [_ _] (free-disk!)))
@@ -982,7 +985,7 @@
         primary (db/view-primary test db)
         seen    (atom nil)
         heard   (atom nil)]
-    (if-not (quorum-possible? st (keys (:members @(:state db))))
+    (if-not (quorum-possible? (moving st) (keys (:members @(:state db))))
       ; With no writable quorum, as faults the nemesis holds in force
       ; leave none, there is no group for a moved member to rejoin, and
       ; none comes back while this op holds the nemesis: no move.
@@ -1192,7 +1195,11 @@
   cannot be relied on to write; and :joining, members added that have not
   yet said they are a backup or primary, which hold no state to vote with
   until they fetch it? A quorum is a majority of the members and those in
-  doubt, linked to one another, none of them impaired."
+  doubt, each linked to every other directly, none of them impaired. A
+  chain of links is not enough. A primary must hear each member of its
+  quorum, and each member must hear enough others to change views, so a
+  group whose healthy members only reach one another through a third can
+  elect no primary."
   [st members]
   (let [all     (distinct (concat members (:in-doubt st)))
         q       (inc (quot (count all) 2))
@@ -1201,16 +1208,14 @@
         ok      (remove bad members)
         g       (:grudge st)
         linked? (fn [a b] (not (or (contains? (get g a) b) (contains? (get g b) a))))
-        comps   (loop [left (set ok), comps []]
-                  (if-let [x (first left)]
-                    (let [c (loop [c #{x}, frontier [x]]
-                              (if-let [y (first frontier)]
-                                (let [nb (filter #(and (not (c %)) (linked? y %)) left)]
-                                  (recur (into c nb) (into (vec (rest frontier)) nb)))
-                                c))]
-                      (recur (apply disj left c) (conj comps c)))
-                    comps))]
-    (<= q (reduce max 0 (map count comps)))))
+        ;; Grows a set of members linked pairwise, from those after each
+        ;; chosen one that it links to, until it holds a quorum.
+        clique? (fn clique? [n cands]
+                  (or (zero? n)
+                      (some (fn [[i c]]
+                              (clique? (dec n) (filter #(linked? c %) (drop (inc i) cands))))
+                            (map-indexed vector cands))))]
+    (boolean (clique? q (vec ok)))))
 
 (defn kept-targets
   "Of targets, those a fault may impair, taken in order, so a writable
@@ -1286,7 +1291,10 @@
   writable members than a quorum. A disk fill takes only targets that
   leave one, and while a disk is full a kill, pause or partition does too,
   or is skipped. fill-disk-majority, which fills a majority by design, is
-  let be only in a test whose faults are it alone. A file fault that
+  let be only in a test whose faults are it alone. Neither fill runs on
+  lazyfs: its fsync writes its cache back without checking the writes and
+  reports success, so on a full disk it drops data it says is durable,
+  which no system survives. A file fault that
   finds no file to damage is skipped: as :removed on a node no longer a
   member, as :rebuilding on one whose data directory is being made again.
   Every completed op updates the state the guard keeps."
@@ -1305,13 +1313,15 @@
               ms  (members)
               op' (case (:f op)
                     :fill-disk
-                    (let [ts (kept-targets st ms :disk (nc/db-nodes test db (:value op)))]
-                      (if (seq ts) (assoc op :value (vec ts)) (assoc op ::skip :no-writable-quorum)))
+                    (if (:lazyfs db)
+                      (assoc op ::skip :lazyfs)
+                      (let [ts (kept-targets st ms :disk (nc/db-nodes test db (:value op)))]
+                        (if (seq ts) (assoc op :value (vec ts)) (assoc op ::skip :no-writable-quorum))))
 
                     :fill-disk-majority
-                    (if (every? #{:disk-full-majority :watch-replicas} faults)
-                      op
-                      (assoc op ::skip :no-writable-quorum))
+                    (cond (:lazyfs db) (assoc op ::skip :lazyfs)
+                          (every? #{:disk-full-majority :watch-replicas} faults) op
+                          :else (assoc op ::skip :no-writable-quorum))
 
                     (:kill :pause)
                     (if (empty? (:disk st))
