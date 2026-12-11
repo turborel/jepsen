@@ -177,6 +177,36 @@
       (is (not (nemesis/quorum-possible? (assoc st :disk #{"n2"} :in-doubt #{"n4"})
                                          ["n1" "n2" "n3"]))))))
 
+(deftest partitions-add-up-test
+  (let [one    {"n1" #{"n2" "n5"}, "n2" #{"n1" "n3"}, "n3" #{"n2" "n4"},
+                "n4" #{"n3" "n5"}, "n5" #{"n1" "n4"}}
+        other  {"n1" #{"n3" "n5"}, "n2" #{"n3" "n4"}, "n3" #{"n1" "n2"},
+                "n4" #{"n2" "n5"}, "n5" #{"n1" "n4"}}
+        op     (fn [g] {:f :start-partition, :value [:isolated g]})
+        both   (reduce nemesis/grudge-after nil [(op one) (op other)])
+        ms     ["n1" "n2" "n4" "n5"]
+        st     {:disk #{}, :down #{}, :paused #{}, :in-doubt #{}, :joining #{}}
+        can?   (fn [g] (nemesis/quorum-possible? (assoc st :grudge g) ms))]
+    (testing "a partition cut over another leaves what both drop dropped"
+      (is (= {"n1" #{"n2" "n3" "n5"}, "n2" #{"n1" "n3" "n4"}, "n3" #{"n1" "n2" "n4"},
+              "n4" #{"n2" "n3" "n5"}, "n5" #{"n1" "n4"}}
+             both)))
+    (testing "so two that each leave a majority linked can leave none between them"
+      (is (can? one))
+      (is (can? other))
+      (is (not (can? both))))
+    (testing "healing the network ends both"
+      (is (nil? (nemesis/grudge-after both {:f :stop-partition, :value :network-healed})))
+      (is (nil? (nemesis/grudge-after both {:f :depose, :value {:deposed "n1", :primary "n2"}})))
+      (is (nil? (nemesis/grudge-after both {:f :readdress, :value {:healed-first true}}))))
+    (testing "a partition skipped cuts nothing"
+      (is (= both (nemesis/grudge-after both {:f :start-partition, :value {:skipped :no-writable-quorum,
+                                                                          :impaired st}}))))
+    (testing "an op that heals nothing leaves both"
+      (is (= both (nemesis/grudge-after both {:f :stop-partition, :value nil})))
+      (is (= both (nemesis/grudge-after both {:f :depose, :value :no-primary})))
+      (is (= both (nemesis/grudge-after both {:f :readdress, :value {:healed-first false}}))))))
+
 (deftest kept-targets-test
   (let [ms ["n1" "n2" "n3" "n4" "n5"]
         st {:disk #{"n1"}, :down #{}, :paused #{}, :grudge nil, :in-doubt #{}}]

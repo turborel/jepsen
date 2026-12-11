@@ -607,10 +607,31 @@
 
 (defn- grudge-of
   "The grudge a start-partition op's completion records: a map of each node
-  to the nodes it drops."
+  to the nodes it drops. One skipped cut nothing."
   [v]
   (let [g (if (and (vector? v) (map? (second v))) (second v) v)]
-    (when (map? g) g)))
+    (when (and (map? g) (not (:skipped g))) g)))
+
+(defn add-grudge
+  "The partition in force once h is cut while g is. A partition drops links
+  and mends none, so one cut over another leaves every link either drops
+  dropped until the network is healed."
+  [g h]
+  (if h
+    (merge-with into (update-vals (or g {}) set) (update-vals h set))
+    g))
+
+(defn grudge-after
+  "The partition in force after the nemesis op o completed, with g before it.
+  A depose and a move that healed first heal the whole network too."
+  [g o]
+  (let [v (:value o)]
+    (case (:f o)
+      :start-partition (add-grudge g (grudge-of v))
+      :stop-partition  (when (nil? v) g)
+      :depose          (when-not (and (map? v) (:deposed v)) g)
+      :readdress       (when-not (and (map? v) (:healed-first v)) g)
+      g)))
 
 (defn cut-off
   "Why node was cut off from a majority of nodes for the whole of op, the
@@ -625,13 +646,11 @@
                   (if (or (not= :nemesis (:process o)) (nil? (:value o)) (<= begun (:index o)))
                     [g p]
                     (case (:f o)
-                      :start-partition [(or (grudge-of (:value o)) g) p]
-                      :stop-partition  [nil p]
                       :pause           [g (into p (when (map? (:value o))
                                                     (keep (fn [[n r]] (when (= :paused r) n))
                                                           (:value o))))]
                       :resume          [g (apply disj p (when (map? (:value o)) (keys (:value o))))]
-                      [g p])))
+                      [(grudge-after g o) p])))
                 [nil #{}]
                 history)
         others  (remove #{node} nodes)
@@ -1056,10 +1075,7 @@
                            (if (or (not= :nemesis (:process o)) (nil? (:value o))
                                    (<= begun (:index o)))
                              g
-                             (case (:f o)
-                               :start-partition (or (grudge-of (:value o)) g)
-                               :stop-partition  nil
-                               g)))
+                             (grudge-after g o)))
                          nil history)]
       (when (or (contains? (get grudge node) primary)
                 (contains? (get grudge primary) node))
@@ -1240,9 +1256,8 @@
                  :restart-cluster    (assoc st :down #{})
                  :pause              (update st :paused into (hit #{:paused}))
                  :resume             (update st :paused #(apply disj % (hit #{:resumed})))
-                 :start-partition    (assoc st :grudge (cond (map? v) v
-                                                             (and (vector? v) (map? (second v))) (second v)
-                                                             :else (:grudge st)))
+                 (:start-partition :depose)
+                 (update st :grudge grudge-after op)
                  :stop-partition     (assoc st :grudge nil)
                  (:remove-member :add-member)
                  (let [n (or (:removed v) (:added v))]
@@ -1308,7 +1323,8 @@
                     :start-partition
                     (if (empty? (:disk st))
                       op
-                      (let [g (nc/grudge test db (:value op))]
+                      (let [g (add-grudge (:grudge st)
+                                          (nc/grudge test db (:value op)))]
                         (if (quorum-possible? (assoc st :grudge g) ms)
                           (assoc op :value g)
                           (assoc op ::skip :no-writable-quorum))))
