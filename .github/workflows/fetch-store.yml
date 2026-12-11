@@ -1,12 +1,12 @@
 name: fetch-store
 on:
   push:
-    branches: [fetch-store]
+    branches: [fetch-store, fetch-store2]
 permissions:
   contents: read
 jobs:
   fetch:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     strategy:
       matrix:
         r: [r2, r3]
