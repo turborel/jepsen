@@ -474,6 +474,21 @@ jobs:
           path: turborel/store.tar.gz
           retention-days: 30
           overwrite: true
+      # When the artifact service refuses both, as it does once its storage is
+      # full, the store is kept in the cache, so the history is not lost.
+      - name: The store, kept in the cache
+        if: always() && steps.upload-again.outcome == 'failure'
+        id: keep
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: turborel/store.tar.gz
+          key: store-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
+      - name: The store's cache key
+        if: always() && steps.keep.outcome == 'success'
+        env:
+          KEY: store-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
+        run: echo "- Store in the cache under the key \`$KEY\`" >> "$GITHUB_STEP_SUMMARY"
       - name: The store's link
         if: always() && (steps.upload.outputs.artifact-url || steps.upload-again.outputs.artifact-url)
         env:
